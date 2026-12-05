@@ -107,3 +107,18 @@ def test_onnx_serving_path_never_imports_torch(tmp_path: Path) -> None:
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     assert r.stdout.strip() == "ok"
+
+
+def test_soh_path_equals_predict_on_each_prefix(tmp_path: Path) -> None:
+    fp, onnx_dir = build_onnx_dir(tmp_path)
+    op = OnnxFieldPredictor(onnx_dir)
+    df = upload()
+    df = df[[c for c in fp.inputs if c in df.columns]]
+    path = op.soh_path(df, points=6)
+    assert 2 <= len(path) <= 6 and path[-1]["cycle"] == int(df["cycle_idx"].max())
+    cycles = df.sort_values("cycle_idx")["cycle_idx"].tolist()
+    for p in path:
+        k = cycles.index(p["cycle"]) + 1
+        ref = op.predict(df.sort_values("cycle_idx").iloc[:k])["soh_now"]
+        assert p["soh"] == pytest.approx(ref["soh"], abs=1e-6)
+        assert (p["lo"], p["hi"]) == pytest.approx((ref["lo"], ref["hi"]), abs=1e-6)

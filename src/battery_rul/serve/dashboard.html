@@ -1,0 +1,444 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Battery Health Check</title>
+<meta name="description" content="Live battery SOH, forecast and remaining-useful-life prediction from BMS signals, with 90 % conformal intervals.">
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f7; --surface: #fcfcfb; --card: #ffffff;
+  --ink: #0b0b0b; --ink-2: #52514e; --muted: #898781;
+  --grid: #e1e0d9; --axis: #c3c2b7; --border: rgba(11,11,11,0.10);
+  --s1: #2a78d6; --s2: #eb6834; --ref: #52514e;
+  --good: #0ca30c; --good-text: #006300; --warn: #fab219; --crit: #d03b3b;
+  --accent-bg: #eaf2fc;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --page: #0d0d0d; --surface: #1a1a19; --card: #1a1a19;
+    --ink: #f0efec; --ink-2: #c3c2b7; --muted: #898781;
+    --grid: #2c2c2a; --axis: #383835; --border: rgba(255,255,255,0.10);
+    --s1: #3987e5; --s2: #d95926; --ref: #c3c2b7;
+    --good: #0ca30c; --good-text: #0ca30c; --warn: #fab219; --crit: #d03b3b;
+    --accent-bg: #16263a;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0d0d0d; --surface: #1a1a19; --card: #1a1a19;
+  --ink: #f0efec; --ink-2: #c3c2b7; --muted: #898781;
+  --grid: #2c2c2a; --axis: #383835; --border: rgba(255,255,255,0.10);
+  --s1: #3987e5; --s2: #d95926; --ref: #c3c2b7;
+  --good: #0ca30c; --good-text: #0ca30c; --warn: #fab219; --crit: #d03b3b;
+  --accent-bg: #16263a;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink);
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+a { color: var(--s1); }
+.wrap { max-width: 1120px; margin: 0 auto; padding: 20px 16px 48px; }
+header h1 { font-size: 24px; margin: 0 0 4px; }
+header p { margin: 0; color: var(--ink-2); max-width: 760px; }
+.links { margin-top: 6px; font-size: 13px; color: var(--muted); }
+.links a { margin-right: 14px; }
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+.controls { display: flex; flex-wrap: wrap; gap: 14px 22px; align-items: end; margin: 18px 0; }
+.ctl label { display: block; font-size: 12px; color: var(--ink-2); margin-bottom: 4px; }
+select, button, input[type=file] { font: inherit; color: var(--ink); }
+select { padding: 6px 8px; border: 1px solid var(--axis); border-radius: 8px; background: var(--surface); min-width: 220px; }
+input[type=range] { width: 240px; accent-color: var(--s1); }
+.range-val { font-variant-numeric: tabular-nums; font-size: 13px; color: var(--ink-2); }
+button { padding: 7px 14px; border-radius: 8px; border: 1px solid var(--axis); background: var(--surface); cursor: pointer; }
+button.primary { background: var(--s1); border-color: var(--s1); color: #fff; font-weight: 600; }
+button:disabled { opacity: .55; cursor: wait; }
+.or { color: var(--muted); font-size: 13px; align-self: center; }
+.status { min-height: 22px; font-size: 13px; color: var(--ink-2); margin: -6px 0 10px; }
+.status.err { color: var(--crit); }
+.kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.kpi .label { font-size: 13px; color: var(--ink-2); }
+.kpi .value { font-size: clamp(22px, 5vw, 32px); overflow-wrap: anywhere; font-weight: 650; line-height: 1.15; margin: 4px 0 2px; }
+.kpi .sub { font-size: 13px; color: var(--ink-2); }
+.badge { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; margin-top: 8px;
+  padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--ink); }
+.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.row2 > *, .kpis > *, .signals > * { min-width: 0; }
+.row2 { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(0, 1fr); gap: 12px; margin-top: 12px; }
+h2 { font-size: 16px; margin: 0 0 2px; }
+.cap { font-size: 13px; color: var(--ink-2); margin: 0 0 10px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: var(--ink-2); margin-bottom: 6px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 18px; height: 10px; border-radius: 2px; display: inline-block; }
+.chart { position: relative; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.tip { position: absolute; pointer-events: none; background: var(--card); border: 1px solid var(--border);
+  border-radius: 8px; padding: 6px 9px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.12);
+  white-space: nowrap; display: none; z-index: 2; }
+.tip b { font-variant-numeric: tabular-nums; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+th { color: var(--ink-2); font-weight: 600; }
+.signals { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+.sig .t { font-size: 13px; color: var(--ink-2); }
+.sig .v { font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.notes { margin-top: 12px; font-size: 13px; color: var(--ink-2); }
+.notes ul { margin: 6px 0 0 18px; padding: 0; }
+.dl { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; }
+details { margin-top: 10px; }
+pre { max-height: 340px; overflow: auto; background: var(--surface); border: 1px solid var(--border);
+  border-radius: 8px; padding: 10px; font-size: 12px; }
+.flags { margin: 6px 0 0 16px; padding: 0; font-size: 12px; color: var(--ink-2); }
+.hidden { display: none; }
+@media (max-width: 860px) {
+  .kpis, .signals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .row2 { grid-template-columns: 1fr; }
+}
+@media (max-width: 480px) {
+  .kpis, .signals { grid-template-columns: 1fr; }
+  select, input[type=range] { width: 100%; min-width: 0; }
+  .ctl { width: 100%; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>Battery health check</h1>
+  <p>A model reads only what a battery management system can measure while charging (charge time, resistance, rest, temperature, charge-window signals) and estimates the battery's <b>state of health</b> now, how it will fade, and how many <b>cycles are left</b> until 80 % health. Pick a test battery the model never saw, or upload your own.</p>
+  <div class="links"><a href="https://github.com/anuragjha6557/battery-rul-transformers" target="_blank" rel="noopener">GitHub repo</a><a href="docs" target="_blank" rel="noopener">API docs</a><a href="https://huggingface.co/spaces/anurag6557/battery-rul-itransformer-v2" target="_blank" rel="noopener">In-browser demo</a></div>
+</header>
+
+<div class="card controls" role="group" aria-label="Choose input">
+  <div class="ctl"><label for="cell">Test battery (held out from training)</label><select id="cell"></select></div>
+  <div class="ctl"><label for="cycles">History given to the model: <span class="range-val" id="cyclesVal"></span></label><input type="range" id="cycles" min="10" max="100" step="1"></div>
+  <button class="primary" id="run">Run model</button>
+  <span class="or">or</span>
+  <div class="ctl"><label for="proto">Upload your own CSV: pick its charging protocol, then the file</label>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><select id="proto" style="min-width:110px"><option value="nasa">NASA</option><option value="calce">CALCE</option><option value="toyota">Toyota</option></select>
+    <input type="file" id="file" accept=".csv,text/csv" aria-label="CSV file"></div></div>
+</div>
+<div class="status" id="status" role="status" aria-live="polite"></div>
+
+<section id="result" class="hidden">
+  <div class="kpis">
+    <div class="card kpi" id="k-soh"></div>
+    <div class="card kpi" id="k-rul"></div>
+    <div class="card kpi" id="k-ood"></div>
+    <div class="card kpi" id="k-run"></div>
+  </div>
+
+  <div class="row2">
+    <div class="card">
+      <h2>State of health over the battery's life</h2>
+      <p class="cap" id="mainCap"></p>
+      <div class="legend" id="legend"></div>
+      <div class="chart" id="main"></div>
+    </div>
+    <div class="card">
+      <h2>Forecast</h2>
+      <p class="cap">Predicted health ahead, with the 90 % range. "Wide" means the range is too wide to act on.</p>
+      <div style="overflow-x:auto"><table id="fc"><thead><tr><th>Ahead</th><th>Cycle</th><th>SOH</th><th>90 % range</th><th></th></tr></thead><tbody></tbody></table></div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:12px">
+    <h2>What the model saw</h2>
+    <p class="cap">Signals from the battery management system, per charge cycle. No capacity or health measurement goes into the model.</p>
+    <div class="signals" id="signals"></div>
+  </div>
+
+  <div class="card notes">
+    <h2>How to read this</h2>
+    <ul>
+      <li>The <b>90 % range</b> is a conformal interval: for batteries like the training batteries it contains the true value about 9 times in 10. It is only reliable for cells that charge like the training data (same protocol and chemistry).</li>
+      <li>The model is trained on public lab datasets with the inputs restricted to BMS signals. It is a field-conditions stress test, not a model trained on EV fleet data. With only 4 cells, NASA and CALCE ranges are usually wide.</li>
+      <li>The grey line is the battery's lab-measured health, shown only for comparison. It is never given to the model.</li>
+      <li>On CALCE cells, sharp one-cycle dips in the grey line are a charger artifact (a skipped constant-voltage step), not real fading.</li>
+    </ul>
+    <div class="dl">
+      <button id="dlJson">Download result (JSON)</button>
+      <button id="dlCsv">Download chart data (CSV)</button>
+      <a id="share" href="#">Link to this result</a>
+    </div>
+    <details><summary>Raw API response</summary><pre id="raw"></pre></details>
+  </div>
+</section>
+</div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const pct = (v, d = 1) => (v * 100).toFixed(d) + " %";
+const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const PROTO_NAME = { nasa: "NASA", calce: "CALCE", toyota: "Toyota" };
+let EXAMPLES = [], LAST = null, LAST_NAME = "";
+
+function setStatus(msg, err = false) { const s = $("status"); s.textContent = msg; s.className = "status" + (err ? " err" : ""); }
+
+async function loadExamples() {
+  const r = await fetch("examples");
+  EXAMPLES = (await r.json()).examples;
+  const sel = $("cell");
+  sel.innerHTML = EXAMPLES.map((e, i) => `<option value="${i}">${PROTO_NAME[e.protocol]} · ${e.cell} (${e.n_cycles} cycles)</option>`).join("");
+}
+
+function syncSlider(keep) {
+  const e = EXAMPLES[$("cell").value]; const s = $("cycles");
+  s.min = Math.min(10, e.n_cycles); s.max = e.n_cycles;
+  if (!keep) s.value = Math.max(10, Math.round(e.n_cycles * 0.5));
+  $("cyclesVal").textContent = `first ${s.value} of ${e.n_cycles} cycles`;
+}
+
+async function call(url, opts) {
+  setStatus("Running the model… (the first request after a quiet period takes about 7 s while the models load)");
+  $("run").disabled = true;
+  try {
+    const t0 = performance.now();
+    const r = await fetch(url, opts);
+    const body = await r.json();
+    if (!r.ok) throw new Error(body.detail ? (typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail)) : r.statusText);
+    setStatus(`Done in ${((performance.now() - t0) / 1000).toFixed(1)} s.`);
+    render(body);
+  } catch (err) { setStatus("Could not run the model: " + err.message, true); }
+  finally { $("run").disabled = false; }
+}
+
+function runExample() {
+  const e = EXAMPLES[$("cell").value]; const n = +$("cycles").value;
+  const q = `cell=${encodeURIComponent(e.cell)}&cycles=${n}`;
+  history.replaceState(null, "", `?protocol=${e.protocol}&${q}`);
+  LAST_NAME = `${e.protocol}_${e.cell}_${n}cycles`;
+  call(`try/${e.protocol}?${q}&trajectory=16`);
+}
+
+async function runUpload(file) {
+  const p = $("proto").value;
+  LAST_NAME = file.name.replace(/\.csv$/i, "");
+  call(`predict/${p}?trajectory=16`, { method: "POST", headers: { "content-type": "text/csv" }, body: await file.text() });
+}
+
+/* ---------- KPI tiles ---------- */
+function badge(ok, okText, badText, warn = false) {
+  const c = ok ? "var(--good)" : (warn ? "var(--crit)" : "var(--warn)");
+  const icon = ok ? "✓" : (warn ? "!" : "~");
+  return `<span class="badge"><span class="dot" style="background:${c}"></span>${icon} ${ok ? okText : badText}</span>`;
+}
+function measuredAt(d, cycle) {
+  const m = d.example && d.example.measured; if (!m || !m.length) return null;
+  let best = null; for (const [c, v] of m) if (c <= cycle) best = v; return best;
+}
+function renderKpis(d) {
+  const s = d.soh_now, r = d.rul;
+  const meas = measuredAt(d, d.last_cycle);
+  $("k-soh").innerHTML = `<div class="label">State of health now</div><div class="value">${pct(s.soh)}</div>
+    <div class="sub">90 % range ${pct(s.lo)} – ${pct(s.hi)}${meas != null ? `<br>Lab-measured: ${pct(meas)}` : ""}</div>
+    ${badge(s.useful, "Narrow enough to act on", "Wide range: rough estimate")}`;
+  if (r.already_below_threshold) {
+    $("k-rul").innerHTML = `<div class="label">Remaining useful life</div><div class="value">Past end of life</div>
+      <div class="sub">Estimated health is below 80 %, the end-of-life threshold.</div>${badge(false, "", "Replace or re-rate", true)}`;
+  } else {
+    $("k-rul").innerHTML = `<div class="label">Remaining useful life</div><div class="value">${Math.round(r.cycles)} cycles</div>
+      <div class="sub">90 % range ${Math.round(r.lo)} – ${Math.round(r.hi)} cycles<br>End of life ≈ cycle ${Math.round(r.eol_cycle)}</div>`;
+  }
+  const o = d.ood;
+  $("k-ood").innerHTML = `<div class="label">Input check</div><div class="value" style="font-size:22px">${o.is_ood ? "Unusual input" : "Looks normal"}</div>
+    <div class="sub">${o.is_ood ? "Trust the ranges less:" : "The signals resemble the training batteries."}</div>
+    ${o.is_ood ? `<ul class="flags">${o.flags.map((f) => `<li>${f.split(";")[0]}</li>`).join("")}</ul>` : badge(true, "In distribution", "")}`;
+  const ex = d.example;
+  $("k-run").innerHTML = `<div class="label">This run</div><div class="value" style="font-size:22px">${d.n_cycles} cycles</div>
+    <div class="sub">${PROTO_NAME[d.protocol]} model${ex ? ` · battery ${ex.cell}` : (d.cell_id ? ` · ${d.cell_id}` : "")}<br>
+    ${ex ? `${ex.cycles_used} of ${ex.cycles_available} cycles used` : "your upload"} · server ${Math.round(d.latency_ms)} ms</div>`;
+}
+
+/* ---------- SVG helpers ---------- */
+const NS = "http://www.w3.org/2000/svg";
+function el(tag, attrs, parent) { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; }
+function nice(lo, hi, n) {
+  const span = hi - lo || 1, step0 = span / n, mag = Math.pow(10, Math.floor(Math.log10(step0)));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => span / s <= n) || 10 * mag;
+  const out = []; for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) out.push(+v.toFixed(10)); return out;
+}
+function poly(pts) { return pts.map((p, i) => (i ? "L" : "M") + p[0].toFixed(1) + "," + p[1].toFixed(1)).join(""); }
+function band(xs, los, his) { return poly(xs.map((x, i) => [x, his[i]]).concat(xs.map((x, i) => [x, los[i]]).reverse())) + "Z"; }
+
+/* ---------- main chart ---------- */
+function renderMain(d) {
+  const box = $("main"); box.innerHTML = "";
+  const W = Math.max(320, box.clientWidth || 700), H = Math.round(Math.min(420, Math.max(260, W * 0.5)));
+  const m = { l: 52, r: 16, t: 14, b: 40 };
+  const last = d.last_cycle, path = d.soh_path || [], fc = d.forecast || [], r = d.rul;
+  const ahead = Math.max(last, ...fc.map((f) => f.cycle), r.already_below_threshold ? last : last + r.hi);
+  const xMax = ahead + 0.15 * (ahead - (path.length ? path[0].cycle : 0));
+  // the lab-measured line is cropped to the prediction window (it may run far past end of life)
+  const meas = ((d.example && d.example.measured) || []).filter((p) => p[0] <= xMax);
+  const xsAll = [path.length ? path[0].cycle : last, last, ahead, ...meas.map((p) => p[0])];
+  let x0 = Math.min(...xsAll), x1 = Math.max(...xsAll);
+  x0 = Math.max(0, x0 - 0.02 * (x1 - x0));
+  const ys = [0.8, ...path.flatMap((p) => [p.lo, p.hi]), ...fc.flatMap((f) => [f.lo, f.hi]), s0(d), ...meas.map((p) => p[1])];
+  let y0 = Math.max(0, Math.min(...ys) - 0.02), y1 = Math.min(1.15, Math.max(...ys) + 0.02);
+  const X = (v) => m.l + (v - x0) / (x1 - x0) * (W - m.l - m.r);
+  const Y = (v) => m.t + (1 - (v - y0) / (y1 - y0)) * (H - m.t - m.b);
+  const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "State of health chart: lab-measured, model estimate, forecast and end of life" }, box);
+  const ink2 = css("--ink-2"), muted = css("--muted"), grid = css("--grid"), axis = css("--axis");
+  const cp = el("clipPath", { id: "plotclip" }, el("defs", {}, svg));
+  el("rect", { x: m.l, y: m.t, width: W - m.l - m.r, height: H - m.t - m.b }, cp);
+  const plot = el("g", { "clip-path": "url(#plotclip)" }, svg);
+  const s1 = css("--s1"), s2 = css("--s2"), ref = css("--ref"), crit = css("--crit"), surface = css("--card");
+  for (const t of nice(y0, y1, 6)) {
+    el("line", { x1: m.l, x2: W - m.r, y1: Y(t), y2: Y(t), stroke: grid, "stroke-width": 1 }, svg);
+    el("text", { x: m.l - 8, y: Y(t) + 4, "text-anchor": "end", "font-size": 11, fill: muted }, svg).textContent = Math.round(t * 100) + "%";
+  }
+  for (const t of nice(x0, x1, 7)) {
+    el("text", { x: X(t), y: H - m.b + 18, "text-anchor": "middle", "font-size": 11, fill: muted }, svg).textContent = t;
+  }
+  el("line", { x1: m.l, x2: W - m.r, y1: H - m.b, y2: H - m.b, stroke: axis }, svg);
+  el("text", { x: (m.l + W - m.r) / 2, y: H - 6, "text-anchor": "middle", "font-size": 12, fill: ink2 }, svg).textContent = "Charge cycle";
+  // end-of-life threshold (status: critical, with label)
+  el("line", { x1: m.l, x2: W - m.r, y1: Y(0.8), y2: Y(0.8), stroke: crit, "stroke-width": 1.5, "stroke-dasharray": "6 4" }, svg);
+  el("text", { x: m.l + 4, y: Y(0.8) - 6, "font-size": 11, fill: ink2 }, svg).textContent = "End of life (80 %)";
+  // "now" marker
+  el("line", { x1: X(last), x2: X(last), y1: m.t, y2: H - m.b, stroke: axis, "stroke-width": 1, "stroke-dasharray": "2 3" }, svg);
+  el("text", { x: X(last) + 4, y: m.t + 10, "font-size": 11, fill: ink2 }, svg).textContent = "prediction made here";
+  // measured (reference): solid before "now", dashed after (what actually happened next)
+  if (meas.length) {
+    const before = meas.filter((p) => p[0] <= last), after = meas.filter((p) => p[0] >= last);
+    if (before.length > 1) el("path", { d: poly(before.map((p) => [X(p[0]), Y(p[1])])), fill: "none", stroke: ref, "stroke-width": 1.5, opacity: 0.85 }, plot);
+    if (after.length > 1) el("path", { d: poly(after.map((p) => [X(p[0]), Y(p[1])])), fill: "none", stroke: ref, "stroke-width": 1.5, "stroke-dasharray": "4 3", opacity: 0.6 }, plot);
+  }
+  // model estimate along the history: band + line + markers
+  if (path.length) {
+    const xs = path.map((p) => X(p.cycle));
+    el("path", { d: band(xs, path.map((p) => Y(p.lo)), path.map((p) => Y(p.hi))), fill: s1, opacity: 0.16 }, plot);
+    el("path", { d: poly(path.map((p) => [X(p.cycle), Y(p.soh)])), fill: "none", stroke: s1, "stroke-width": 2 }, plot);
+    for (const p of path) el("circle", { cx: X(p.cycle), cy: Y(p.soh), r: 4, fill: s1, stroke: surface, "stroke-width": 2 }, plot);
+  }
+  // forecast from "now"
+  if (fc.length) {
+    const pts = fc; // the forecast head's own points; not joined to the estimate
+    const xs = pts.map((p) => X(p.cycle));
+    el("path", { d: band(xs, pts.map((p) => Y(p.lo)), pts.map((p) => Y(p.hi))), fill: s2, opacity: 0.18 }, plot);
+    el("path", { d: poly(pts.map((p) => [X(p.cycle), Y(p.soh)])), fill: "none", stroke: s2, "stroke-width": 2 }, plot);
+    for (const p of fc) el("circle", { cx: X(p.cycle), cy: Y(p.soh), r: 4, fill: s2, stroke: surface, "stroke-width": 2 }, plot);
+  }
+  // predicted end of life: range on the threshold + diamond
+  if (!r.already_below_threshold) {
+    el("line", { x1: X(last + r.lo), x2: X(last + r.hi), y1: Y(0.8), y2: Y(0.8), stroke: s2, "stroke-width": 8, "stroke-linecap": "round", opacity: 0.35 }, svg);
+    const cx = X(last + r.cycles), cy = Y(0.8);
+    el("path", { d: `M${cx},${cy - 7}L${cx + 7},${cy}L${cx},${cy + 7}L${cx - 7},${cy}Z`, fill: s2, stroke: surface, "stroke-width": 2 }, svg);
+    const lx = Math.min(cx, W - m.r - 150);
+    el("text", { x: lx, y: cy + 22, "font-size": 11, fill: ink2 }, svg).textContent = `predicted end of life ≈ cycle ${Math.round(last + r.cycles)}`;
+  }
+  hover(box, svg, { X, Y, m, W, H, x0, x1 }, (c) => tipRows(d, c));
+  legend(d);
+  $("mainCap").textContent = meas.length
+    ? "Blue: the model's estimate at earlier points in the history. Orange: forecast from the last cycle given to the model. Grey: lab-measured health (solid up to the prediction, dashed after it: what actually happened)."
+    : "Blue: the model's estimate at earlier points in your history. Orange: forecast from the last cycle you uploaded.";
+}
+function s0(d) { return d.soh_now.soh; }
+function legend(d) {
+  const meas = d.example && d.example.measured && d.example.measured.length;
+  $("legend").innerHTML =
+    (meas ? `<span><i class="sw" style="background:var(--ref);height:2px"></i>Lab-measured (reference)</span>` : "") +
+    `<span><i class="sw" style="background:var(--s1)"></i>Model estimate + 90 % range</span>` +
+    `<span><i class="sw" style="background:var(--s2)"></i>Forecast + 90 % range</span>` +
+    `<span><i class="sw" style="background:var(--crit);height:2px"></i>End of life (80 %)</span>`;
+}
+function nearest(arr, c, get) { let b = null, bd = Infinity; for (const a of arr) { const dd = Math.abs(get(a) - c); if (dd < bd) { bd = dd; b = a; } } return b; }
+function tipRows(d, c) {
+  const rows = [`<div>Cycle <b>${Math.round(c)}</b></div>`];
+  const meas = d.example && d.example.measured;
+  if (meas && meas.length) { const p = nearest(meas, c, (p) => p[0]); rows.push(`<div><span class="dot" style="background:var(--ref)"></span> Measured <b>${pct(p[1])}</b> (cycle ${p[0]})</div>`); }
+  const path = d.soh_path || [];
+  if (path.length && c <= d.last_cycle + 1) { const p = nearest(path, c, (p) => p.cycle); rows.push(`<div><span class="dot" style="background:var(--s1)"></span> Estimate <b>${pct(p.soh)}</b> [${pct(p.lo)} – ${pct(p.hi)}] (cycle ${p.cycle})</div>`); }
+  const fc = d.forecast || [];
+  if (fc.length && c >= d.last_cycle) { const p = nearest(fc, c, (p) => p.cycle); rows.push(`<div><span class="dot" style="background:var(--s2)"></span> Forecast <b>${pct(p.soh)}</b> [${pct(p.lo)} – ${pct(p.hi)}] (cycle ${p.cycle})</div>`); }
+  return rows.join("");
+}
+function hover(box, svg, g, rowsFn) {
+  const tip = document.createElement("div"); tip.className = "tip"; box.appendChild(tip);
+  const line = el("line", { y1: g.m.t, y2: g.H - g.m.b, stroke: css("--muted"), "stroke-width": 1, opacity: 0 }, svg);
+  const hit = el("rect", { x: g.m.l, y: g.m.t, width: g.W - g.m.l - g.m.r, height: g.H - g.m.t - g.m.b, fill: "transparent" }, svg);
+  const move = (ev) => {
+    const rect = svg.getBoundingClientRect(), sx = g.W / rect.width;
+    const px = (ev.clientX - rect.left) * sx; const c = g.x0 + (px - g.m.l) / (g.W - g.m.l - g.m.r) * (g.x1 - g.x0);
+    line.setAttribute("x1", px); line.setAttribute("x2", px); line.setAttribute("opacity", 0.6);
+    tip.innerHTML = rowsFn(c); tip.style.display = "block";
+    const bx = ev.clientX - box.getBoundingClientRect().left, by = ev.clientY - box.getBoundingClientRect().top;
+    tip.style.left = Math.min(bx + 14, box.clientWidth - tip.offsetWidth - 4) + "px"; tip.style.top = Math.max(0, by - tip.offsetHeight - 10) + "px";
+  };
+  hit.addEventListener("pointermove", move);
+  hit.addEventListener("pointerleave", () => { tip.style.display = "none"; line.setAttribute("opacity", 0); });
+}
+
+/* ---------- forecast table ---------- */
+function renderForecast(d) {
+  $("fc").querySelector("tbody").innerHTML = d.forecast.map((f) => `<tr><td>+${f.horizon}</td><td>${f.cycle}</td><td><b>${pct(f.soh)}</b></td><td>${(f.lo * 100).toFixed(1)}–${pct(f.hi)}</td><td>${f.useful ? '<span title="narrow enough to act on" style="color:var(--good-text)">✓ useful</span>' : '<span title="range too wide to act on" style="color:var(--muted)">~ wide</span>'}</td></tr>`).join("");
+}
+
+/* ---------- signals small multiples ---------- */
+function renderSignals(d) {
+  const box = $("signals"); box.innerHTML = "";
+  const sigs = d.signals || [];
+  if (!sigs.length) { box.innerHTML = '<p class="cap">No signal series to show.</p>'; return; }
+  for (const s of sigs) {
+    const card = document.createElement("div"); card.className = "sig";
+    const lastV = s.points[s.points.length - 1][1];
+    const fmt = (v) => Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 1 ? v.toFixed(2) : v.toPrecision(3);
+    card.innerHTML = `<div class="t">${s.label} (${s.unit})</div><div class="v">${fmt(lastV)}</div><div class="chart"></div>`;
+    box.appendChild(card);
+    const c = card.querySelector(".chart");
+    const W = 260, H = 70, m = { l: 2, r: 2, t: 6, b: 6 };
+    const xs = s.points.map((p) => p[0]), vs = s.points.map((p) => p[1]);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs) || 1, v0 = Math.min(...vs), v1 = Math.max(...vs);
+    const X = (v) => m.l + (v - x0) / ((x1 - x0) || 1) * (W - m.l - m.r), Y = (v) => m.t + (1 - (v - v0) / ((v1 - v0) || 1)) * (H - m.t - m.b);
+    const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `${s.label} over cycles` }, c);
+    el("path", { d: poly(s.points.map((p) => [X(p[0]), Y(p[1])])), fill: "none", stroke: css("--s1"), "stroke-width": 1.5 }, svg);
+    hover(c, svg, { X, Y, m, W, H, x0, x1 }, (cc) => { const p = nearest(s.points, cc, (p) => p[0]); return `Cycle <b>${p[0]}</b>: <b>${fmt(p[1])}</b> ${s.unit}`; });
+  }
+}
+
+/* ---------- downloads ---------- */
+function download(name, text, type) {
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+function chartCsv(d) {
+  const rows = [["series", "cycle", "soh", "lo", "hi"]];
+  for (const p of d.soh_path || []) rows.push(["estimate", p.cycle, p.soh, p.lo, p.hi]);
+  for (const f of d.forecast) rows.push(["forecast", f.cycle, f.soh, f.lo, f.hi]);
+  for (const p of (d.example && d.example.measured) || []) rows.push(["measured", p[0], p[1], "", ""]);
+  return rows.map((r) => r.join(",")).join("\n") + "\n";
+}
+
+function render(d) {
+  LAST = d; $("result").classList.remove("hidden");
+  renderKpis(d); renderMain(d); renderForecast(d); renderSignals(d);
+  $("raw").textContent = JSON.stringify(d, null, 2);
+  $("share").href = location.href;
+}
+
+$("dlJson").onclick = () => LAST && download(`${LAST_NAME || "result"}.json`, JSON.stringify(LAST, null, 2), "application/json");
+$("dlCsv").onclick = () => LAST && download(`${LAST_NAME || "result"}_chart.csv`, chartCsv(LAST), "text/csv");
+$("cell").onchange = () => { syncSlider(false); runExample(); };
+$("cycles").oninput = () => syncSlider(true);
+$("cycles").onchange = runExample;
+$("run").onclick = runExample;
+$("file").onchange = (e) => { const f = e.target.files[0]; if (f) runUpload(f); };
+let rz; window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => LAST && renderMain(LAST), 150); });
+
+(async () => {
+  try { await loadExamples(); } catch (e) { setStatus("Could not reach the API: " + e.message, true); return; }
+  const q = new URLSearchParams(location.search);
+  const p = q.get("protocol"), c = q.get("cell"), n = q.get("cycles");
+  let i = EXAMPLES.findIndex((e) => e.protocol === p && (!c || e.cell.toLowerCase() === c.toLowerCase()));
+  if (i < 0) i = 0;
+  $("cell").value = i; syncSlider(false);
+  if (n) { $("cycles").value = Math.min(+n, EXAMPLES[i].n_cycles); syncSlider(true); }
+  if (p) $("proto").value = p;
+  runExample();
+})();
+</script>
+</body>
+</html>

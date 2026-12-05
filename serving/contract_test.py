@@ -120,6 +120,12 @@ def main() -> int:
         for d in diffs[:5]:
             print("     ", d)
 
+    if not t.rie:  # HTML page (the emulator path returns JSON bodies only)
+        req = urllib.request.Request(t.base + "/dashboard")
+        with urllib.request.urlopen(req, timeout=60) as r:
+            page = r.read().decode()
+        assert r.status == 200 and "Battery Health Check" in page, "dashboard not served"
+        print("dashboard: ok")
     status, ex = t.call("GET", "/examples")
     assert status == 200 and ex["examples"], (status, ex)
     for e in ex["examples"]:

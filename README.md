@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/anuragjha6557/battery-rul-transformers/actions/workflows/ci.yml/badge.svg)](https://github.com/anuragjha6557/battery-rul-transformers/actions/workflows/ci.yml)
 [![Demo](https://img.shields.io/badge/demo-Hugging%20Face%20Space-yellow)](https://huggingface.co/spaces/anurag6557/battery-rul-itransformer-v2)
-[![Try the API](https://img.shields.io/badge/%E2%96%B6%20try%20the%20API-live%20prediction-brightgreen)](https://clg3fsjwjjke4xbjmcutnzlhqe0zzzlr.lambda-url.us-east-2.on.aws/try/nasa?cell=B0018)
+[![Try the model](https://img.shields.io/badge/%E2%96%B6%20try%20the%20model-live%20dashboard-brightgreen)](https://clg3fsjwjjke4xbjmcutnzlhqe0zzzlr.lambda-url.us-east-2.on.aws/dashboard?protocol=toyota&cell=b3c44&cycles=300)
 [![API docs](https://img.shields.io/badge/API-interactive%20docs-blue)](https://clg3fsjwjjke4xbjmcutnzlhqe0zzzlr.lambda-url.us-east-2.on.aws/docs)
 
 A leakage-free benchmark for lithium-ion battery **State-of-Health (SOH) estimation, capacity forecasting and Remaining-Useful-Life (RUL) prediction**. It covers NASA PCoE, CALCE and Toyota/MIT-Stanford (Severson 2019, 124 LFP cells), and adds **iTransformer-v2**: inverted-attention forecasting with direct multi-horizon quantile heads and conformal (CQR) prediction intervals.
@@ -20,17 +20,21 @@ A leakage-free benchmark for lithium-ion battery **State-of-Health (SOH) estimat
 "Field" here means the public lab datasets restricted to the signals a BMS can measure (no capacity or SOH input): a field-conditions stress test, not EV-fleet telemetry.
 
 ### Try it yourself
-**In the browser, no code.** Each link runs the field model on a battery cell it never saw in training and returns the prediction as JSON:
+**[▶ Open the live dashboard](https://clg3fsjwjjke4xbjmcutnzlhqe0zzzlr.lambda-url.us-east-2.on.aws/dashboard?protocol=toyota&cell=b3c44&cycles=300)**: no code needed. Pick a test battery the model never saw, drag the slider to choose how much of its history the model gets, and see:
+- the current state of health and the remaining useful life, each with a 90 % range;
+- a chart of the model's estimates, its forecast and predicted end of life, against the battery's lab-measured health, including what actually happened after the prediction;
+- the BMS signals the model read, and an input check that warns about unusual data;
+- the full result as JSON or CSV to download.
 
-| Protocol | Whole history | Earlier in life |
-|---|---|---|
-| NASA (B0018) | [run](https://clg3fsjwjjke4xbjmcutnzlhqe0zzzlr.lambda-url.us-east-2.on.aws/try/nasa?cell=B0018) | [first 60 cycles](https://clg3fsjwjjke4xbjmcutnzlhqe0zzzlr.lambda-url.us-east-2.on.aws/try/nasa?cell=B0018&cycles=60) |
-| CALCE (CS2_38) | [run](https://clg3fsjwjjke4xbjmcutnzlhqe0zzzlr.lambda-url.us-east-2.on.aws/try/calce?cell=CS2_38) | [first 300 cycles](https://clg3fsjwjjke4xbjmcutnzlhqe0zzzlr.lambda-url.us-east-2.on.aws/try/calce?cell=CS2_38&cycles=300) |
-| Toyota (b3c44) | [run](https://clg3fsjwjjke4xbjmcutnzlhqe0zzzlr.lambda-url.us-east-2.on.aws/try/toyota?cell=b3c44) | [first 300 cycles](https://clg3fsjwjjke4xbjmcutnzlhqe0zzzlr.lambda-url.us-east-2.on.aws/try/toyota?cell=b3c44&cycles=300) |
+You can also upload your own CSV there.
 
-- **More cells:** [`/examples`](https://clg3fsjwjjke4xbjmcutnzlhqe0zzzlr.lambda-url.us-east-2.on.aws/examples) lists every demo cell.
-- **Interactive API page:** [`/docs`](https://clg3fsjwjjke4xbjmcutnzlhqe0zzzlr.lambda-url.us-east-2.on.aws/docs). Open an endpoint, click **Try it out**, then **Execute**.
-- **Graphical demo:** the [Hugging Face Space](https://huggingface.co/spaces/anurag6557/battery-rul-itransformer-v2), with charts.
+| Example | What it shows |
+|---|---|
+| [Toyota b3c44, first 300 cycles](https://clg3fsjwjjke4xbjmcutnzlhqe0zzzlr.lambda-url.us-east-2.on.aws/dashboard?protocol=toyota&cell=b3c44&cycles=300) | Narrow ranges; predicted end of life ≈ cycle 829 (range ≈ 665–1013); the cell was cycled to about 80 % health and ended at cycle 939 |
+| [CALCE CS2_38, first 300 cycles](https://clg3fsjwjjke4xbjmcutnzlhqe0zzzlr.lambda-url.us-east-2.on.aws/dashboard?protocol=calce&cell=CS2_38&cycles=300) | Wide ranges on a 4-cell dataset; charger-artifact dips in the measured line |
+| [NASA B0018, first 60 cycles](https://clg3fsjwjjke4xbjmcutnzlhqe0zzzlr.lambda-url.us-east-2.on.aws/dashboard?protocol=nasa&cell=B0018&cycles=60) | Short history and an independent test rig: the input check flags it |
+
+- **Raw JSON:** each prediction is also a plain URL, e.g. [`/try/nasa?cell=B0018`](https://clg3fsjwjjke4xbjmcutnzlhqe0zzzlr.lambda-url.us-east-2.on.aws/try/nasa?cell=B0018). [`/examples`](https://clg3fsjwjjke4xbjmcutnzlhqe0zzzlr.lambda-url.us-east-2.on.aws/examples) lists every demo cell, and [`/docs`](https://clg3fsjwjjke4xbjmcutnzlhqe0zzzlr.lambda-url.us-east-2.on.aws/docs) is the interactive API reference.
 - **Speed:** the first request after a quiet period takes about 7 s while the models load; later ones take well under a second.
 
 **From a terminal, no clone.** This sends a test cell's signals to the API:

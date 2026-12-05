@@ -201,7 +201,35 @@ def test_try_errors_and_docs(client: TestClient, examples: Path) -> None:
     assert client.get("/try/tesla").status_code == 404
     assert client.get("/try/nasa", params={"cycles": 2}).status_code == 422  # below MIN_CYCLES
     r = client.get("/", follow_redirects=False)
-    assert r.status_code in (302, 307) and r.headers["location"] == "/docs"
+    assert r.status_code in (302, 307) and r.headers["location"] == "/dashboard"
     assert client.get("/docs").status_code == 200
+    page = client.get("/dashboard")
+    assert page.status_code == 200 and page.headers["content-type"].startswith("text/html")
+    assert "<title>Battery Health Check</title>" in page.text and 'fetch("examples")' in page.text
     paths = client.get("/openapi.json").json()["paths"]
     assert {"/try/{protocol}", "/examples", "/predict/{protocol}"} <= set(paths)
+
+
+def test_try_trajectory_returns_chart_data(
+    client: TestClient, deployed: tuple[FieldPredictor, Path], examples: Path
+) -> None:
+    fp = deployed[0]
+    df = upload()[[c for c in fp.inputs if c in upload().columns]].copy()
+    df["soh_measured"] = 1.0 - df["cycle_idx"] / 1000  # reference column, never an input
+    df.to_csv(examples / "nasa_C9.csv", index=False)
+    body = client.get("/try/nasa", params={"cycles": 30, "trajectory": 5}).json()
+    path = body["soh_path"]
+    assert 2 <= len(path) <= 5 and path[-1]["cycle"] == body["last_cycle"]
+    assert path[-1]["soh"] == pytest.approx(body["soh_now"]["soh"], abs=1e-9)
+    meas = body["example"]["measured"]
+    assert len(meas) == len(df) and meas[0] == [
+        float(df.cycle_idx.iloc[0]),
+        1.0 - df.cycle_idx.iloc[0] / 1000,
+    ]
+    assert body["signals"] and all(len(s["points"]) >= 2 for s in body["signals"])
+    # the reference column must not change the prediction
+    plain = client.get("/try/nasa", params={"cycles": 30}).json()
+    assert plain["soh_now"]["soh"] == pytest.approx(body["soh_now"]["soh"], abs=1e-12)
+    assert "soh_path" not in plain and "measured" not in plain["example"]
+    up = client.post("/predict/nasa", params={"trajectory": 4}, json={"cycles": _rows(fp)})
+    assert up.status_code == 200 and len(up.json()["soh_path"]) >= 2

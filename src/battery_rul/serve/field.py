@@ -264,6 +264,31 @@ class FieldPredictor:
             flags.append(f"short history ({len(raw)} cycles < lookback {lb}); the window is padded")
         return {"is_ood": bool(flags), "distance": dist, "threshold": self._ood_thr, "flags": flags}
 
+    def soh_path(self, df: pd.DataFrame, points: int = 12) -> list[dict[str, Any]]:
+        """SOH estimate (F-A) with its interval at up to ``points`` origins along the upload.
+
+        Cleaning, scaling and windows use only past cycles, so the estimate at origin ``k``
+        equals ``predict(df.iloc[:k])["soh_now"]`` (tested); the upload is prepared once.
+        """
+        prepared, raw, _ = self.prepare(df)
+        n = len(prepared.cycles)
+        start = min(n, max(MIN_CYCLES, 10))
+        ks = np.unique(np.linspace(start, n, max(points, 1)).round().astype(int))
+        out = []
+        for k in ks:
+            sub = replace(prepared, cycles=prepared.cycles.iloc[:k])
+            _, sp = self._predict("soh", sub)
+            pt, lo, hi = self._interval("soh", sp, 0, "0")
+            out.append(
+                {
+                    "cycle": int(raw["cycle_idx"].iloc[k - 1]),
+                    "soh": pt,
+                    "lo": max(lo, 0.0),
+                    "hi": hi,
+                }
+            )
+        return out
+
     def predict(self, df: pd.DataFrame) -> dict[str, Any]:
         """Validate, clean, then return SOH now, forecast, RUL and the OOD report (JSON-safe)."""
         prepared, raw, counts = self.prepare(df)

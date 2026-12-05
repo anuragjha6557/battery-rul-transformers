@@ -29,7 +29,7 @@
   - The export code moved to `battery_rul.serve.onnx_field`, with torch imported lazily (OpenMP isolation).
 - **HTTP API:** `battery_rul.serve.api` (FastAPI, Mangum handler).
   - Routes: `GET /health`, `GET /protocols`, `POST /predict/{protocol}` (JSON rows or CSV).
-  - **Try without data (amendment 2, 2026-12-05):** `GET /examples` and `GET /try/{protocol}?cell=…&cycles=…` run the model on the 8 bundled held-out demo cells (1.2 MB of CSV in the image), and `/` redirects to the interactive `/docs` page. The README badges link straight to these, so anyone can see a real prediction from a browser.
+  - **Try without data (amendment 2, 2026-12-05):** `GET /examples` and `GET /try/{protocol}?cell=…&cycles=…` run the model on the 8 bundled held-out demo cells (1.2 MB of CSV in the image), and `/` redirects to the interactive `/docs` page. The README badges link straight to these, so anyone can see a real prediction from a browser. **Amendment 3:** `/` now opens `/dashboard`, a self-contained HTML page (no external scripts) with KPI tiles, an SOH chart (estimate history from `FieldPredictor.soh_path`, which equals predicting on each prefix exactly, forecast, predicted end of life, lab-measured reference) and the input signals, plus JSON/CSV downloads. `/try` and `/predict` accept `trajectory=N` to return the chart data.
   - Errors: 400 invalid input, 404 unknown protocol, 413 too large, 503 model missing.
 - **Stateless contract:**
   - The caller sends the recent history: at least the lookback, i.e. 32–128 cycles.

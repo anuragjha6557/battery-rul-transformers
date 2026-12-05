@@ -9,8 +9,10 @@ Endpoints
     Liveness plus the protocols whose model files are present (models are not loaded).
 ``GET /protocols``
     Input contract per protocol: required/optional columns, lookbacks, horizons, limits.
-``GET /``
-    Redirects to ``/docs``, the interactive API page ("Try it out" runs a request).
+``GET /``, ``GET /dashboard``
+    ``/`` redirects to the dashboard: a visual page (KPI tiles, SOH chart with estimate,
+    forecast and the lab-measured reference, input signals, JSON/CSV downloads) over
+    ``/try`` and ``/predict``. ``/docs`` is the interactive API reference.
 ``GET /examples``, ``GET /try/{protocol}?cell=...&cycles=...``
     Held-out demo cells bundled with the service (``EXAMPLES_DIR``, default
     ``app/examples/field``): ``/try`` runs the model on one of them, so anyone can see a real
@@ -48,7 +50,7 @@ from typing import Any
 
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from battery_rul.serve.field import (
     MAX_CYCLES,
@@ -205,7 +207,20 @@ def demo_cells() -> list[dict[str, Any]]:
 
 @app.get("/", include_in_schema=False)
 def root() -> RedirectResponse:
-    return RedirectResponse("/docs")
+    return RedirectResponse("/dashboard")
+
+
+@lru_cache(maxsize=1)
+def _dashboard_html() -> str:
+    from importlib.resources import files
+
+    return (files("battery_rul.serve") / "dashboard.html").read_text(encoding="utf-8")
+
+
+@app.get("/dashboard", include_in_schema=False)
+def dashboard() -> HTMLResponse:
+    """Visual front end: KPIs, SOH chart (estimate, forecast, measured), signals, downloads."""
+    return HTMLResponse(_dashboard_html())
 
 
 @app.get("/examples", summary="Demo cells you can run with /try")
@@ -225,11 +240,58 @@ def examples() -> dict[str, Any]:
     }
 
 
+#: input signals shown on the dashboard (first ones present with data): column -> label, unit
+SIGNALS: dict[str, tuple[str, str]] = {
+    "fld_win_dq_ah": ("Charge in a fixed voltage window", "Ah"),
+    "cv_time_s": ("Constant-voltage charge time", "s"),
+    "ir_ohm": ("Internal resistance", "ohm"),
+    "fld_relax_v1": ("Relaxation voltage after rest", "V"),
+    "fld_relax_dv": ("Relaxation voltage drop", "V"),
+    "fld_r_dc": ("Pulse resistance", "ohm"),
+    "charge_temp_mean_c": ("Mean charge temperature", "°C"),
+    "fld_chg_temp_mean_c": ("Mean charge temperature", "°C"),
+}
+MAX_POINTS = 400
+
+
+def _decimate(n: int) -> list[int]:
+    if n <= MAX_POINTS:
+        return list(range(n))
+    import numpy as np
+
+    return sorted(set(np.linspace(0, n - 1, MAX_POINTS).round().astype(int).tolist()))
+
+
+def _series(df: pd.DataFrame, col: str) -> list[list[float]]:
+    """[[cycle, value], ...] for non-missing values, at most MAX_POINTS (for charts)."""
+    d = df[["cycle_idx", col]].apply(pd.to_numeric, errors="coerce").dropna()
+    d = d.sort_values("cycle_idx")
+    a = d.to_numpy(dtype=float)
+    return [[float(a[i, 0]), round(float(a[i, 1]), 6)] for i in _decimate(len(a))]
+
+
+def _signals(df: pd.DataFrame, k: int = 4) -> list[dict[str, Any]]:
+    cols = {c.strip().lower(): c for c in df.columns}
+    if "cycle_idx" not in cols:
+        return []
+    d = df.rename(columns={v: k_ for k_, v in cols.items()})
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for col, (label, unit) in SIGNALS.items():
+        if col in d.columns and label not in seen and len(out) < k:
+            pts = _series(d, col)
+            if len(pts) >= 2:
+                out.append({"column": col, "label": label, "unit": unit, "points": pts})
+                seen.add(label)
+    return out
+
+
 async def _serve(
     protocol: str,
     load: Callable[[], Awaitable[tuple[pd.DataFrame, str | None]]],
     extra: dict[str, Any] | None = None,
     mode: str = "upload",
+    trajectory: int = 0,
 ) -> JSONResponse:
     """Validate, predict, log one JSON line, respond. ``load`` returns (cycles, cell_id)."""
     t0 = time.perf_counter()
@@ -243,7 +305,11 @@ async def _serve(
         rec["n_cycles"] = len(df)
         if len(df) > MAX_CYCLES:
             raise HTTPException(413, f"{len(df)} cycles > limit {MAX_CYCLES}")
-        out = predictor(protocol).predict(df)
+        fp = predictor(protocol)
+        out = fp.predict(df)
+        if trajectory:
+            out["soh_path"] = fp.soh_path(df, trajectory)
+            out["signals"] = _signals(df)
     except InputError as e:
         rec |= {"status": 400, "error": "input", "latency_ms": _ms(t0)}
         _log(rec)
@@ -272,6 +338,9 @@ async def try_example(
     cycles: int | None = Query(
         None, ge=MIN_CYCLES, description="Use only the first N cycles (an earlier life stage)"
     ),
+    trajectory: int = Query(
+        0, ge=0, le=40, description="Also return the SOH estimate at N points along the history"
+    ),
 ) -> JSONResponse:
     cands = [m for m in demo_cells() if m["protocol"] == protocol]
     if cell is not None:
@@ -294,7 +363,11 @@ async def try_example(
             "cycles_available": n,
             "note": "Held out from training. Change ?cycles=N to predict from an earlier point.",
         }
-    return await _serve(protocol, load, extra, mode="example")
+        if trajectory:  # the lab-measured SOH of the whole cell, for comparison only
+            full = pd.read_csv(examples_dir() / f"{meta['name']}.csv")
+            if "soh_measured" in full.columns:
+                extra["measured"] = _series(full, "soh_measured")
+    return await _serve(protocol, load, extra, mode="example", trajectory=trajectory)
 
 
 @app.post(
@@ -312,8 +385,14 @@ async def try_example(
         }
     },
 )
-async def predict(protocol: str, request: Request) -> JSONResponse:
-    return await _serve(protocol, lambda: _read_table(request))
+async def predict(
+    protocol: str,
+    request: Request,
+    trajectory: int = Query(
+        0, ge=0, le=40, description="Also return the SOH estimate at N points along the history"
+    ),
+) -> JSONResponse:
+    return await _serve(protocol, lambda: _read_table(request), trajectory=trajectory)
 
 
 def _ms(t0: float) -> float:
