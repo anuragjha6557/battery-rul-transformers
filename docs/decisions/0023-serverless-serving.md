@@ -1,6 +1,6 @@
 # ADR-0023: Serverless HTTP serving on AWS (Lambda container + Function URL)
 
-- **Status:** Accepted (2026-12-05). Code, tests and CI are in place. The live deployment waits for the owner's one-time AWS setup (§ Owner steps).
+- **Status:** Accepted and live (2026-12-05): https://clg3fsjwjjke4xbjmcutnzlhqe0zzzlr.lambda-url.us-east-2.on.aws (us-east-2). The deploy's smoke test matched 9/9 parity vectors against the live URL.
 - **Context:**
   - An external senior-interviewer review (Gemini, December 2026) found that the project had no production serving layer: no container, no HTTP API, no request logging or drift signal. It also found that PyTorch-vs-ONNX parity was checked only by the export script, not in CI.
   - The public demo (ADR-0015, ADR-0022) runs entirely in the browser. That proves the models work, but not that they can be served to another system.
@@ -51,7 +51,8 @@
   - a private, encrypted, versioned model bucket.
 
   No AWS keys are stored anywhere.
-  - **Amendment 1 (2026-12-05):** GitHub now issues OIDC `sub` claims with immutable ids (`repo:anuragjha6557@67336336/battery-rul-transformers@1459190109:ref:refs/heads/main`). The first deploys failed with `Not authorized to perform sts:AssumeRoleWithWebIdentity`, because the trust policy expected the legacy `repo:owner/name:ref:...` form. The policy now accepts exactly those two strings. The ids are template parameters, so a re-created repository with the same name cannot deploy. The deploy workflow prints the token's claims (never the token) before the AWS login.
+  - **Amendment 1 (2026-12-05), first deploy:** three fixes were needed. (a) OIDC subject format, below. (b) Lambda rejected the image pushed by GitHub's Docker builder, because provenance/SBOM attestations make it a multi-manifest index; the image is now built with `--provenance=false --sbom=false`. (c) No reserved concurrency by default (see Owner steps).
+  - **OIDC subject:** GitHub now issues OIDC `sub` claims with immutable ids (`repo:anuragjha6557@67336336/battery-rul-transformers@1459190109:ref:refs/heads/main`). The first deploys failed with `Not authorized to perform sts:AssumeRoleWithWebIdentity`, because the trust policy expected the legacy `repo:owner/name:ref:...` form. The policy now accepts exactly those two strings. The ids are template parameters, so a re-created repository with the same name cannot deploy. The deploy workflow prints the token's claims (never the token) before the AWS login.
 - **CI and deploy:**
   - The `container` CI job builds the image and runs `serving/contract_test.py` through the Lambda Runtime Interface Emulator. It checks all 9 committed parity vectors (`tests/web/field_vectors.json`), health, and a 400.
   - `deploy-aws.yml` is manual only: deploy, then a smoke test of the live URL; or delete.
@@ -93,5 +94,5 @@
   - ECR holds ≤ 2 images (~0.2–0.3 GB compressed); S3 holds ≤ 30 MB per model version.
   - Outside the 12-month free tier this is a few cents a month, so the zero-spend budget may email about cents.
   - Teardown: run the workflow with `delete`, then delete the bootstrap stack. ECR empties on delete; empty the bucket first.
-- **Not exercised in CI:** the deploy workflow and IAM policy. They need the owner's account; the first deploy is the test, and a permissions error names the missing action.
+- **Deploy workflow and IAM policy:** exercised by the first deploys (create and update of the app stack); no IAM permission was missing. A warm request takes ~80–100 ms server-side at 2048 MB, plus a ~6.6 s cold start (S3 model sync + ONNX load).
 - **Not covered:** authentication and rate limiting beyond the concurrency cap, canary rollout, a model registry, and online coverage monitoring.

@@ -13,7 +13,7 @@ A leakage-free benchmark for lithium-ion battery **State-of-Health (SOH) estimat
 | Under a batch shift (Toyota test2, field) | iTransformer is the most accurate (SOH RMSE 1.55 vs 2.19 %SOH), but its 90 % intervals cover only 0.66 (LightGBM 0.87) | [ADR-0020](docs/decisions/0020-field-benchmark.md) |
 | Are the intervals useful? | Calibrated (CQR brings 30/40 lab conditions into 90 ± 5 %), but narrow enough to act on only for Toyota test1 (80–86 % of h = 50 intervals); about 0 % on NASA, ≤ 10 % on CALCE | [ADR-0011](docs/decisions/0011-uq-method.md), [ADR-0019](docs/decisions/0019-adaptive-intervals.md) |
 | Where does RUL fail? | Early in life (lab iTransformer, Toyota test1: 247-cycle MAE early vs 30 late), and **optimistically near end of life**: 81–88 % of late-life lab RUL predictions exceed the truth on NASA, CALCE and Toyota test2 (field: 58–81 %) | [life-stage slices](#errors-by-life-stage-itransformer) |
-| How is it served? | Live in-browser demo (lab + field modes), and an HTTP API for AWS Lambda (field models, ONNX, ~30 ms per request on one CPU thread, of which the network is ~2 ms), built and contract-tested in CI | [ADR-0022](docs/decisions/0022-field-deployment.md), [ADR-0023](docs/decisions/0023-serverless-serving.md) |
+| How is it served? | Live in-browser demo (lab + field modes), and a live HTTP API on AWS Lambda (field models, ONNX, ~30 ms per request on one CPU thread, of which the network is ~2 ms), contract-tested in CI and after every deploy | [ADR-0022](docs/decisions/0022-field-deployment.md), [ADR-0023](docs/decisions/0023-serverless-serving.md) |
 
 "Field" here means the public lab datasets restricted to the signals a BMS can measure (no capacity or SOH input): a field-conditions stress test, not EV-fleet telemetry.
 
@@ -67,9 +67,10 @@ The results above assume a measured capacity log. A real battery management syst
 
 **Field demo mode** ([ADR-0022](docs/decisions/0022-field-deployment.md)). The demo also runs a field model per protocol (NASA, CALCE, Toyota), because field signals are protocol-specific. You upload `cycle_idx` plus that protocol's raw signals. The page applies the same causal cleaning as training, shows CQR intervals marked as informative or not, and flags out-of-distribution inputs (distance from the training cycles, missing channels, short history). The guard is weak: it flags only about 6 % of the cycles in the Toyota test2 shift and cannot be calibrated on NASA's 3 training cells, so the page also carries a fixed caveat. Its model is the per-protocol iTransformer, chosen for robustness under shift, not as a reversal of the verdict. Lab mode is unchanged.
 
-**HTTP API** ([ADR-0023](docs/decisions/0023-serverless-serving.md)). The same field models run behind a FastAPI app packaged for AWS Lambda (container image, public Function URL, scale to zero). It serves ONNX without torch, and CI builds the image and checks it against the training-path outputs:
+**HTTP API** ([ADR-0023](docs/decisions/0023-serverless-serving.md)). The same field models run behind a FastAPI app on AWS Lambda (container image, public Function URL, scale to zero), live at [clg3fsjw….lambda-url.us-east-2.on.aws](https://clg3fsjwjjke4xbjmcutnzlhqe0zzzlr.lambda-url.us-east-2.on.aws/health). It serves ONNX without torch, and CI builds the image and checks it against the training-path outputs:
 
 ```bash
+API_URL=https://clg3fsjwjjke4xbjmcutnzlhqe0zzzlr.lambda-url.us-east-2.on.aws
 curl -s "$API_URL/health"
 curl -s "$API_URL/protocols"            # required columns and lookbacks per protocol
 curl -s -X POST "$API_URL/predict/nasa" -H 'content-type: text/csv' \
