@@ -16,13 +16,17 @@ Parameters:
     Description: Key prefix of the field ONNX bundle, e.g. models/field/<git sha>
   ReservedConcurrency:
     Type: String
-    Default: "2"
+    Default: "none"
     Description: >-
-      Hard cap on concurrent executions (bounds the cost of abuse of the public URL). Set to ""
-      if the account's total concurrency limit is 10 (new accounts), where any reservation fails.
+      Optional hard cap on concurrent executions, e.g. "2". "none" = no reservation: accounts
+      whose total Lambda concurrency is 10 (new accounts) cannot reserve any, and there the
+      account limit itself caps the function at 10 concurrent executions.
 
 Conditions:
-  CapConcurrency: !Not [!Equals [!Ref ReservedConcurrency, ""]]
+  CapConcurrency: !Not
+    - !Or
+      - !Equals [!Ref ReservedConcurrency, ""]
+      - !Equals [!Ref ReservedConcurrency, "none"]
 
 Resources:
   ApiLogGroup:

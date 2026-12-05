@@ -16,9 +16,9 @@ on:
         options: [deploy, delete]
         default: deploy
       reserved_concurrency:
-        description: Concurrency cap ("" if the account's total Lambda concurrency is only 10)
+        description: Concurrency cap, e.g. 2; "none" (default) when the account's total Lambda concurrency is only 10
         type: string
-        default: "2"
+        default: "none"
 
 permissions:
   id-token: write

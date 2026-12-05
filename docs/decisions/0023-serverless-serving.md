@@ -85,7 +85,7 @@
    - secret `AWS_ROLE_ARN`;
    - variables `AWS_REGION` and `MODEL_BUCKET` (from the stack Outputs).
 4. Actions → **Deploy AWS** → Run workflow (branch `main`, action `deploy`).
-   - If the account's total Lambda concurrency is 10 (some new accounts), set `reserved_concurrency` to empty.
+   - The concurrency cap defaults to `none`: accounts whose total Lambda concurrency is 10 (new accounts, as here) cannot reserve any, and AWS rejects even 2 with "decreases account's UnreservedConcurrentExecution below its minimum value of [10]". There the account limit itself caps the function at 10 concurrent executions. Raise the account quota and pass `reserved_concurrency=2` to get the tighter cap.
 
 ## Consequences and costs
 - **Within the always-free tier:** Lambda, the Function URL, CloudWatch Logs (7-day retention), 4 custom metrics and 2 alarms.
