@@ -135,4 +135,5 @@ jobs:
           url=$(aws cloudformation describe-stacks --stack-name "$STACK" \
             --query "Stacks[0].Outputs[?OutputKey=='FunctionUrl'].OutputValue" --output text)
           echo "### API: $url" >> "$GITHUB_STEP_SUMMARY"
+          echo "API URL: $url"
           python3 serving/contract_test.py --url "$url"
