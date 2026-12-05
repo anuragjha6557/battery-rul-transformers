@@ -1,8 +1,13 @@
 # Project status
 
-_Last updated: 2026-11-23 (Opus 5.5 lead)_
+_Last updated: 2026-12-05 (Opus 5.5 lead)_
 
 ## State
+- **Phase 3 (external-review remedies + AWS serving, no training runs): code complete (2026-12-05); live deploy waits for the owner's AWS setup.** Plan: an external review (Gemini, December 2026) flagged no serving layer, no PyTorch-vs-ONNX parity in CI, aggregate-only metrics, no latency numbers, and the "field" framing.
+  - ADR-0023: `OnnxFieldPredictor` (torch-free, equals torch < 2e-6), `serve/api.py` (FastAPI + Mangum), `serving/` Lambda image + contract test, `infra/` (bootstrap: OIDC role, ECR, bucket; app stack: Function URL, concurrency cap 2, logs, metrics, alarms). The CI `container` job builds the image and passes 9/9 parity vectors through the Lambda emulator.
+  - Life-stage slices (`scripts/slice_metrics.py`, stored predictions): early-life RUL error dominates; near end of life 81–88 % of lab iTransformer RUL predictions are optimistic on NASA/CALCE/Toyota test2 (field 58–81 %).
+  - Serving benchmark: ~25–35 ms per request on one thread, of which the ONNX graphs take ~2 ms; INT8 not adopted (no speed-up, SOH moves up to 0.087).
+  - Docs: README "At a glance" matrix, field = stress test (not fleet data), API section; MODEL_CARD serving + corrected lab-to-field gap (3×/6×/8×/>100×); interview notes §8–10.
 - **Phase 2 (field setting, `docs/PLAN_PHASE2.md`): complete (2026-11-23).** Stage 4 delivered: field-mode demo live on the Space (ADR-0022; per-protocol iTransformer, reproduces `field_final` held-out metrics, JS port parity-tested), showcase field section, trajectories field mode with informativeness badges, README field results, MODEL_CARD.md, interview notes, CONTRIBUTING, architecture. Weights (lab + `field/`) on the HF model repo.
   - Stage 0: ADR-0018 (outliers, field inputs), ADR-0019 (intervals), `reports/eda_field.md`.
   - Stage 1–3: ADR-0020. `field_screen` 378 runs, `field_lookback` 360, `field_final` 990, `field_regen` 200; 0 failures.
@@ -38,9 +43,9 @@ _Last updated: 2026-11-23 (Opus 5.5 lead)_
 8. **Feature-availability rule (enforce in `tasks/` + leakage tests):** per-cycle quantities measured during discharge k (`discharge_time_s`, `discharge_energy_wh`, `discharge_temp_max_c`, discharge curves) are ≈ the target `capacity_k` itself. For Task A (estimate SOH_k) only charge-phase features of cycle k (+ history < k) are allowed; for Tasks B/C anything at cycles ≤ T_p. CALCE `ir_ohm` was changed in review to use the charge window only for this reason (NASA `ir_ohm` already uses the latest EIS *before* the charge).
 
 ## Next actions
-1. Add the `HF_TOKEN` repository secret on GitHub so `deploy-space.yml` can republish on `v*` tags (optional).
-2. Push `main` to GitHub and check CI (the field node test was added to CI).
-3. Optional: live field model in the trajectories page (`LIVE_FIELD` hook in `web/traj.mjs`; needs signal columns in `traj_field`).
+1. **Owner, one time (ADR-0023 § Owner steps):** zero-spend AWS budget → deploy `infra/bootstrap.yaml` in the CloudFormation console → set GitHub secret `AWS_ROLE_ARN` and variables `AWS_REGION`, `MODEL_BUCKET` → run the **Deploy AWS** workflow. Then the lead checks the live URL and adds it to the README.
+2. Optional: `HF_TOKEN` repository secret so `deploy-space.yml` can republish on `v*` tags.
+3. Optional: live field model in the trajectories page (`LIVE_FIELD` hook in `web/traj.mjs`).
 4. **Owner reminder:** re-enable sleep with `sudo pmset -a disablesleep 0`.
 
 ## Open risks

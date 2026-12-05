@@ -1,0 +1,7 @@
+# Only serving/, pyproject.toml, README.md and src/ are needed by serving/Dockerfile.
+*
+!serving/
+!pyproject.toml
+!README.md
+!src/
+src/**/__pycache__

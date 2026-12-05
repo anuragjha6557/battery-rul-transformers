@@ -5,6 +5,18 @@
 
 A leakage-free benchmark for lithium-ion battery **State-of-Health (SOH) estimation, capacity forecasting and Remaining-Useful-Life (RUL) prediction**. It covers NASA PCoE, CALCE and Toyota/MIT-Stanford (Severson 2019, 124 LFP cells), and adds **iTransformer-v2**: inverted-attention forecasting with direct multi-horizon quantile heads and conformal (CQR) prediction intervals.
 
+### At a glance
+| Question | Answer | Evidence |
+|---|---|---|
+| Best model with a measured SOH history (lab) | iTransformer, best mean rank (3.08 over 40 conditions); a tuned LightGBM/ElasticNet matches it on the 4-cell NASA/CALCE sets | [ADR-0008](docs/decisions/0008-baseline-findings.md), [ADR-0014](docs/decisions/0014-final-model-selection.md) |
+| Best model from BMS signals only (field) | No clear winner: LSTM 2.25, iTransformer 2.33, LightGBM 3.08 mean rank. The pre-registered iTransformer verdict is **negative** (borderline) | [ADR-0021](docs/decisions/0021-itransformer-field-verdict.md) |
+| Under a batch shift (Toyota test2, field) | iTransformer is the most accurate (SOH RMSE 1.55 vs 2.19 %SOH), but its 90 % intervals cover only 0.66 (LightGBM 0.87) | [ADR-0020](docs/decisions/0020-field-benchmark.md) |
+| Are the intervals useful? | Calibrated (CQR brings 30/40 lab conditions into 90 ± 5 %), but narrow enough to act on only for Toyota test1 (80–86 % of h = 50 intervals); about 0 % on NASA, ≤ 10 % on CALCE | [ADR-0011](docs/decisions/0011-uq-method.md), [ADR-0019](docs/decisions/0019-adaptive-intervals.md) |
+| Where does RUL fail? | Early in life (lab iTransformer, Toyota test1: 247-cycle MAE early vs 30 late), and **optimistically near end of life**: 81–88 % of late-life lab RUL predictions exceed the truth on NASA, CALCE and Toyota test2 (field: 58–81 %) | [life-stage slices](#errors-by-life-stage-itransformer) |
+| How is it served? | Live in-browser demo (lab + field modes), and an HTTP API for AWS Lambda (field models, ONNX, ~30 ms per request on one CPU thread, of which the network is ~2 ms), built and contract-tested in CI | [ADR-0022](docs/decisions/0022-field-deployment.md), [ADR-0023](docs/decisions/0023-serverless-serving.md) |
+
+"Field" here means the public lab datasets restricted to the signals a BMS can measure (no capacity or SOH input): a field-conditions stress test, not EV-fleet telemetry.
+
 The project was rebuilt from scratch from the idea in Jha, Dorkar, Biswas & Emadi, *iTransformer Network Based Approach for Accurate Remaining Useful Life Prediction in Lithium-Ion Batteries*, IEEE ITEC 2024 ([doi:10.1109/ITEC60657.2024.10598898](https://doi.org/10.1109/ITEC60657.2024.10598898)). The paper's reported numbers were deliberately **not** used as a target.
 
 **📊 Project showcase (EDA → method → results → uncertainty → ablations):** [interactive page](https://anurag6557-battery-rul-itransformer-v2.static.hf.space/showcase.html)
@@ -55,6 +67,18 @@ The results above assume a measured capacity log. A real battery management syst
 
 **Field demo mode** ([ADR-0022](docs/decisions/0022-field-deployment.md)). The demo also runs a field model per protocol (NASA, CALCE, Toyota), because field signals are protocol-specific. You upload `cycle_idx` plus that protocol's raw signals. The page applies the same causal cleaning as training, shows CQR intervals marked as informative or not, and flags out-of-distribution inputs (distance from the training cycles, missing channels, short history). The guard is weak: it flags only about 6 % of the cycles in the Toyota test2 shift and cannot be calibrated on NASA's 3 training cells, so the page also carries a fixed caveat. Its model is the per-protocol iTransformer, chosen for robustness under shift, not as a reversal of the verdict. Lab mode is unchanged.
 
+**HTTP API** ([ADR-0023](docs/decisions/0023-serverless-serving.md)). The same field models run behind a FastAPI app packaged for AWS Lambda (container image, public Function URL, scale to zero). It serves ONNX without torch, and CI builds the image and checks it against the training-path outputs:
+
+```bash
+curl -s "$API_URL/health"
+curl -s "$API_URL/protocols"            # required columns and lookbacks per protocol
+curl -s -X POST "$API_URL/predict/nasa" -H 'content-type: text/csv' \
+     --data-binary @app/examples/field/nasa_B0018.csv
+# -> soh_now, forecast[], rul (each with a 90 % CQR interval and a usefulness flag), ood, latency_ms
+```
+
+Locally: `MODEL_DIR=artifacts/web/field uv run uvicorn battery_rul.serve.api:app`. Every request writes one JSON log line (no uploaded data), from which CloudWatch metrics for latency, OOD rate and errors are built. Deployment is a manual GitHub Actions workflow using OIDC, with no stored keys; the infrastructure is in `infra/`.
+
 More: [architecture and module map](docs/architecture.md), [model card](MODEL_CARD.md), [contributing](CONTRIBUTING.md), [interview notes](docs/interview_notes.md).
 
 ## Quickstart
@@ -74,9 +98,10 @@ uv run python scripts/train_deploy.py && make app   # train the served model and
 | `src/battery_rul/models` | 18 model configurations behind one `Model` protocol: persistence, parametric fits, GPR, ElasticNet, LightGBM, N/D/RLinear, LSTM/GRU, Transformer, PatchTST, iTransformer |
 | `src/battery_rul/uq`, `eval` | CQR, ensembles, interval metrics; RMSE/MAE/α-λ, cluster bootstrap, Wilcoxon + Holm, mean rank |
 | `src/battery_rul/train` | Runner (MLflow, resumable, OpenMP-isolated workers), Optuna tuning, Toyota transfer |
-| `src/battery_rul/serve`, `web/`, `app/` | Predictor (input validation, CQR intervals, OOD check); the in-browser demo (ONNX, JS port tested for parity); a local Gradio app |
+| `src/battery_rul/serve`, `web/`, `app/` | Predictors (input validation, CQR intervals, OOD check; torch or ONNX), the FastAPI app; the in-browser demo (ONNX, JS port tested for parity); a local Gradio app |
+| `serving/`, `infra/` | Lambda container image, API contract test; CloudFormation for the deploy role, ECR, model bucket and the function |
 | `configs/` | Hydra experiment, model-search-space and tuned configs |
-| `docs/decisions/` | [22 ADRs](docs/decisions/README.md): every non-trivial choice, with the evidence |
+| `docs/decisions/` | [23 ADRs](docs/decisions/README.md): every non-trivial choice, with the evidence |
 | `reports/` | Generated tables and figures, data-quality report, field EDA (`eda_field.md`) |
 | `docs/architecture.md`, `MODEL_CARD.md`, `CONTRIBUTING.md`, `docs/interview_notes.md` | Pipeline diagram and module map; model card; contributor guide; talking points |
 
@@ -329,6 +354,41 @@ Per-horizon CQR, nominal coverage 0.90, mean over seeds. Useful share = fraction
 | transformer+tab | +16.6 % (3/4 cells) | +7.5 % (3/4 cells) |
 
 RMSE reduction at h = 1 on forecast targets that follow a capacity regeneration, arm versus the same model without the rest-schedule input (positive = arm better). Cells = cells in which the arm wins, of 4.
+
+### Errors by life stage (iTransformer)
+
+A single average hides where a model fails. Life stage = origin / EOL cycle (early < 0.3 <= mid < 0.7 <= late), used for evaluation only. *Optimistic* = share of RUL predictions above the true RUL, the dangerous direction near end of life. Every model and dataset: [lab](reports/tables/slices_lab.md), [field](reports/tables/slices_field.md) (`scripts/slice_metrics.py`, from stored predictions; no retraining).
+
+| Setting | Data | RUL MAE early | RUL MAE mid | RUL MAE late | optimistic early | optimistic mid | optimistic late | h50 coverage early | h50 coverage mid | h50 coverage late |
+|---|---|---|---|---|---|---|---|---|---|---|
+| lab | CALCE | 68 | 79 | 54 | 0.44 | 0.49 | 0.81 | 0.93 | 0.91 | 0.88 |
+| lab | NASA | 20 | 16 | 14 | 0.30 | 0.45 | 0.82 | 0.64 | 0.94 | 1.00 |
+| lab | Toyota test1 | 247 | 107 | 30 | 0.33 | 0.41 | 0.49 | 0.94 | 0.90 | 0.88 |
+| lab | Toyota test2 | 298 | 108 | 52 | 0.24 | 0.48 | 0.88 | 0.98 | 0.98 | 0.88 |
+| field | CALCE | 52 | 55 | 42 | 0.48 | 0.48 | 0.60 | 0.98 | 0.98 | 0.85 |
+| field | NASA | 22 | 13 | 12 | 0.51 | 0.40 | 0.81 | 0.85 | 0.85 | 0.78 |
+| field | Toyota test1 | 131 | 66 | 24 | 0.38 | 0.43 | 0.53 | 0.96 | 0.89 | 0.92 |
+| field | Toyota test2 | 311 | 175 | 44 | 0.23 | 0.17 | 0.58 | 0.96 | 0.48 | 0.59 |
+
+RUL MAE in cycles; h50 coverage of the 90 % CQR interval.
+
+### Serving cost (field models)
+
+Torch (training path) vs the deployed ONNX graphs vs INT8 dynamic quantisation, one CPU thread ([ADR-0023](docs/decisions/0023-serverless-serving.md)).
+
+| Protocol | Variant | Size (MB) | Cold load (ms) | p50 (ms) | p99 (ms) | of which 3 graphs, p50 (ms) | Max deviation vs torch |
+|---|---|---|---|---|---|---|---|
+| nasa | torch (training path) | 6.8 | 882 | 34.3 | 38.0 |  | reference |
+| nasa | ONNX FP32 (deployed) | 7.2 | 89 | 32.0 | 34.4 | 1.8 | 2.0e-07 |
+| nasa | ONNX INT8 dynamic | 2.6 | 102 | 32.2 | 55.4 | 1.9 | 5.0e-03 |
+| calce | torch (training path) | 6.8 | 69 | 31.5 | 32.7 |  | reference |
+| calce | ONNX FP32 (deployed) | 7.2 | 86 | 29.9 | 30.9 | 1.7 | 2.4e-07 |
+| calce | ONNX INT8 dynamic | 2.5 | 104 | 29.7 | 31.3 | 1.8 | 8.7e-02 |
+| toyota | torch (training path) | 11.5 | 118 | 28.2 | 36.6 |  | reference |
+| toyota | ONNX FP32 (deployed) | 12.1 | 138 | 24.6 | 34.3 | 1.9 | 9.1e-07 |
+| toyota | ONNX INT8 dynamic | 4.2 | 165 | 23.6 | 32.6 | 1.7 | 1.4e-01 |
+
+Full `predict` (validate, clean, scale, SOH + forecast + RUL, CQR, OOD) on the demo uploads, one CPU thread, 50 warm calls; deviation = max |difference| over the prediction JSON (SOH fraction; RUL relative to max(1, cycles)). The first torch load also imports torch. Generated by `scripts/benchmark_serving.py`.
 
 Generated by `scripts/make_readme_tables.py` from MLflow-derived tables in `reports/tables/`; every number maps to the `run_ids` column there.
 <!-- RESULTS:END -->

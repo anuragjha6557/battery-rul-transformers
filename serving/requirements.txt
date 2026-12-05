@@ -1,0 +1,9 @@
+# Runtime dependencies of the Lambda image (ADR-0023): the torch-free field serving path
+# (battery_rul.serve.field.OnnxFieldPredictor + battery_rul.serve.api). Versions match uv.lock.
+# boto3 comes with the AWS Lambda Python base image.
+numpy==2.5.4
+pandas==3.1.1
+onnxruntime==1.32.0
+fastapi==0.163.1
+mangum==0.22.0
+pydantic==2.14.3

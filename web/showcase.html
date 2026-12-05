@@ -233,7 +233,7 @@ table.heat td.best{font-weight:700;text-decoration:underline}
 
 <section id="field">
   <h2>7 · The field setting: no capacity history</h2>
-  <p>The lab setting above assumes a measured capacity log. A real battery management system (BMS) has no such log: capacity is the label, never an input. The field setting (ADR-0018, ADR-0020) feeds models only what a BMS can measure during a charge, plus the cycle count. Three tasks: <b>F-A</b> SOH estimation, <b>F-B</b> forecasting, <b>F-C</b> RUL. NASA and CALCE use leave-one-cell-out (4 cells each); Toyota uses the official test 1 / test 2 split. 5 seeds.</p>
+  <p>The lab setting above assumes a measured capacity log. A real battery management system (BMS) has no such log: capacity is the label, never an input. The field setting (ADR-0018, ADR-0020) feeds models only what a BMS can measure during a charge, plus the cycle count. Three tasks: <b>F-A</b> SOH estimation, <b>F-B</b> forecasting, <b>F-C</b> RUL. NASA and CALCE use leave-one-cell-out (4 cells each); Toyota uses the official test 1 / test 2 split. 5 seeds. The data are still the public lab datasets with the inputs restricted, so this is a field-conditions stress test, not EV-fleet telemetry: partial cycles, variable C-rates and ambient swings are not covered.</p>
   <h3>What a BMS can measure</h3>
   <div class="scroll" id="field-signals"></div>
   <div class="scroll" style="margin-top:14px" id="field-rho"></div>

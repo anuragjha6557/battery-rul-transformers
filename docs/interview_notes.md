@@ -38,7 +38,7 @@ I rebuilt my own ITEC 2024 paper as a leakage-free benchmark on NASA, CALCE and 
 
 ## 6. The lab to field gap
 - Lab (SOH history): SOH RMSE 0.66 / 0.70 / 0.11 / 0.02 %SOH (CALCE, NASA, Toyota test1, test2; the lab reference quoted in ADR-0020). Field (iTransformer): 3.28 / 4.59 / 1.06 / 1.55.
-- Field signals still beat age-only on Toyota and CALCE, so the information is real. The cost of losing SOH history is 4-75x ([ADR-0020](decisions/0020-field-benchmark.md)).
+- Field signals still beat age-only on Toyota and CALCE, so the information is real. Losing the SOH history multiplies the best SOH error by about 3× (CALCE), 6× (NASA), 8× (Toyota test1) and over 100× under the test2 shift ([ADR-0020](decisions/0020-field-benchmark.md), showcase field section).
 - The honest message: published lab numbers with a capacity log say little about a BMS. Regeneration is visible in field signals when it happens but not forecastable at this error level.
 
 ## 7. The negative iTransformer verdict, and why it is a good result
@@ -47,7 +47,31 @@ I rebuilt my own ITEC 2024 paper as a leakage-free benchmark on NASA, CALCE and 
 - I tested the paper's claims separately: many variates (chemistry-conditional), long lookbacks (not supported), known-future covariates as a token (not supported; -8.9 % against a +26 % bar), channel mixing vs independence (supported, beats PatchTST in 12 of 12).
 - **Why it is good:** the project can say where the architecture helps (shift robustness on Toyota, NASA RUL) and where it does not, with the test that would have shown otherwise. I still deploy it for the field demo because the deploy criterion is robustness under shift, and I say that is a different criterion ([ADR-0022](decisions/0022-field-deployment.md)).
 
-## 8. What I would do next
+## 8. Serving: from a browser demo to an API
+- The field models also run as an HTTP API: FastAPI in an AWS Lambda container behind a Function URL, scaling to zero ([ADR-0023](decisions/0023-serverless-serving.md)).
+- **One code path.** The API uses `OnnxFieldPredictor`, which inherits validation, cleaning, scaling, windows, CQR and OOD from the training-path predictor. Only the network call differs. CI checks that the ONNX output equals PyTorch (1e-5), that the serving import works with torch blocked, and that the built image returns the committed parity vectors through the Lambda emulator.
+- **Why ONNX:** footprint, not latency. A request takes ~30 ms on one thread, and the three graphs take ~2 ms of it; pandas pre-processing is the rest. Dropping torch makes the image much smaller and the cold start faster. INT8 was measured and rejected: it does not speed things up and moves SOH by up to 0.087 (`reports/tables/serving_benchmark.md`).
+- **Why Lambda, not SageMaker:** zero idle cost, a free HTTPS URL, and a concurrency cap of 2 as an abuse guard. A model registry or feature store would be infrastructure without evidence for three small models. The API is stateless: the caller sends the last 32–128 cycles.
+- **Monitoring:** one JSON log line per request (no uploaded data), turned into CloudWatch metrics for latency, OOD rate and errors. **If pushed:** coverage drift cannot be monitored, because production has no ground-truth capacity; the OOD rate is the proxy, and it is weak (it catches ~6 % of the Toyota test2 shift).
+- **Deploys** run from GitHub Actions with OIDC, so no AWS keys are stored anywhere, and image and model versions are both tied to the git SHA.
+
+## 9. Questions an external review raised
+| Question | Answer | Where |
+|---|---|---|
+| Is "field" real fleet data? | No. It is the public lab datasets restricted to BMS-measurable inputs: a field-conditions stress test. Real fleets add partial cycles, variable C-rates and ambient swings that this does not cover | [ADR-0018](decisions/0018-outlier-policy-and-field-inputs.md) |
+| Why does channel attention lose in the field? | With 4 cells (NASA/CALCE) nothing separates reliably. On LFP the charge window sits on a flat plateau, so extra variates add noise and shift. iTransformer still beats channel-independent PatchTST in 12/12 conditions; time-step LSTM and LightGBM tie it | [ADR-0020](decisions/0020-field-benchmark.md), [ADR-0021](decisions/0021-itransformer-field-verdict.md) |
+| Does a global metric hide early-life failure? | Yes, so it is sliced. Lab iTransformer RUL MAE on Toyota test1 is 247 cycles early in life vs 30 late | [slices](../reports/tables/slices_lab.md) |
+| Over-predicting RUL is the dangerous error. Do you measure it? | Yes: the optimistic rate per life stage. Near end of life 81–88 % of lab RUL predictions are optimistic on NASA, CALCE and Toyota test2 (field 58–81 %). I report it rather than tune it away. An asymmetric loss was not tested; Huber was, and failed its rule | [slices](../reports/tables/slices_field.md), [ADR-0013](decisions/0013-normalisation-and-loss.md) |
+| Physics features (ΔQ(V), ICA)? | Tested and pre-registered: not adopted in the lab setting; field Q(V) variates help on CALCE only | [ADR-0009](decisions/0009-curve-features.md), [ADR-0020](decisions/0020-field-benchmark.md) |
+| Lab-to-field transfer? | Toyota pre-training plus fine-tuning cuts NASA h50 error by 28 % and hurts CALCE; zero-shot fails | [ADR-0012](decisions/0012-toyota-transfer.md) |
+| Does the demo just render cached JSON? | Upload mode runs the ONNX models live in the browser. The trajectory pages are precomputed comparisons (~1 MB JSON each), committed because the static Space serves them. That repo weight is a known trade-off; I did not rewrite git history to move them | [ADR-0015](decisions/0015-deployment.md) |
+
+## 10. Resume bullets (every number is in this repo)
+- Rebuilt my IEEE ITEC 2024 iTransformer battery-RUL paper as a leakage-free benchmark: 18 model configurations on NASA, CALCE and 124 Toyota cells, 3,620 runs with equal-budget Optuna tuning, 5 seeds, cluster-bootstrap CIs and Holm-corrected tests; 7 mutation-tested leakage rules and 23 decision records.
+- Calibrated uncertainty with conformalized quantile regression (NASA h = 50 coverage 46 % to about 90 %; 30 of 40 conditions in 90 ± 5 %). Reported where it fails: 0.66 coverage under a batch shift, uninformative widths on 4-cell datasets, optimistic RUL near end of life.
+- Tested the architecture's claims with only BMS-measurable inputs and reported a pre-registered negative verdict. Shipped per-protocol models as ONNX: an in-browser demo and a FastAPI / AWS Lambda container API, with CI parity tests against PyTorch (≤ 1e-5), OIDC deploys and CloudWatch metrics.
+
+## 11. What I would do next
 - **More cells.** NASA and CALCE have 4 cells each, so their conclusions are weak. Adding datasets is out of scope here by decision; the next step would be field data with real fleet protocols.
 - **Shift-aware calibration.** The CQR failure on Toyota test2 is the clearest open problem. Candidates are calibrating on a held-out batch or using shift-aware (weighted) conformal methods. These are ideas, not tested here.
 - **Protocol-invariant field signals,** so one model transfers across charging protocols instead of one per protocol.

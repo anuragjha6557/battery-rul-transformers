@@ -36,6 +36,13 @@ Code, benchmark and decisions: https://github.com/anuragjha6557/battery-rul-tran
 - **Protocol-specific.** A model is valid for the protocol it was trained on. Other chemistries, charge protocols or temperatures are unsupported; the OOD guard flags many, not all, mismatches. Zero-shot transfer across chemistries fails ([ADR-0012](docs/decisions/0012-toyota-transfer.md)).
 - **Not a safety system.** Do not use it for thermal-runaway detection, charge control, warranty decisions or any go/no-go decision about a battery in service.
 - Fleet or pack-level prognostics, and cells with fewer than 10 cycles of history.
+- **"Field" is a stress test, not fleet data.** The field models are trained and evaluated on public lab datasets with the inputs restricted to BMS-measurable signals. They have not seen EV or stationary-storage telemetry (partial cycles, variable C-rates, ambient temperature swings).
+
+## Serving
+- **Browser:** the Space runs the ONNX graphs client-side (ADR-0015, ADR-0022).
+- **HTTP API:** `battery_rul.serve.api` serves the field models from the same ONNX graphs without torch, packaged as an AWS Lambda container image ([ADR-0023](docs/decisions/0023-serverless-serving.md)). Its outputs equal the torch training path within 2e-6, checked in CI on every push.
+- A full request takes about 25–35 ms on one CPU thread; the networks take ~2 ms of that, pre-processing the rest (`reports/tables/serving_benchmark.md`).
+- INT8 quantisation was measured and not adopted: it moves SOH by up to 0.087 and does not reduce latency.
 
 ## Training data
 - **Lab model (pooled):** NASA PCoE, CALCE CS2 and Toyota/MIT-Stanford (Severson 2019, 124 LFP cells). Held out for calibration: NASA B0018, CALCE CS2_38 and 25 of 124 Toyota cells (seeded). Ten more Toyota cells are used only for early stopping (ADR-0015).
@@ -62,7 +69,7 @@ All numbers are mean over 5 seeds on held-out cells. NASA and CALCE use leave-on
 | F-C RUL MAE (cycles) | 15 (34) | 51 (51) | 56 (236) | 146 (259) |
 
 - Field signals beat age-only on Toyota and CALCE. NASA forecasting does not beat age-only reliably.
-- Losing the SOH history costs 4 to 75 times in SOH error against the lab setting ([ADR-0020](docs/decisions/0020-field-benchmark.md)).
+- Losing the SOH history multiplies the best SOH-estimation error by about 3× (CALCE), 6× (NASA), 8× (Toyota test1) and over 100× (Toyota test2 shift), against the best lab model ([ADR-0020](docs/decisions/0020-field-benchmark.md)).
 - Field verdict for iTransformer: **negative** under the pre-registered rule, with a stated borderline (ADR-0021). It ranks second of six learned models (2.33; LSTM 2.25).
 
 ## Uncertainty and calibration
@@ -87,7 +94,8 @@ All numbers are mean over 5 seeds on held-out cells. NASA and CALCE use leave-on
 - **CALCE charger artifact:** about 3 % of CALCE cycles have a skipped CV step that no model can forecast ([ADR-0017](docs/decisions/0017-calce-artifact-cycles.md)). A user with capacity-only data cannot detect them.
 - **ElasticNet F-C diverges** on NASA and CALCE in the field benchmark (a few extreme predictions; reported, not removed). It is not the deployed model, so the deployed field models are unaffected.
 - Lookbacks are 32 to 128 cycles; a cell lives 150 to 2,200 cycles, so claims about very long context cannot be tested here.
-- The deployed field models are refits of benchmarked recipes at seed 0; MPS nondeterminism means they reproduce the benchmark held-out metrics only up to small differences.
+- The deployed field models are refits of benchmarked recipes at seed 0. They reproduce that seed's benchmark held-out metrics to 4 decimals (ADR-0022), but they are one seed, not the 5-seed mean in the tables above.
+- **RUL is optimistic near end of life.** In the last 30 % of life, 81–88 % of lab iTransformer RUL predictions exceed the true RUL on NASA, CALCE and Toyota test2 (field: 58–81 %). Early in life the error is largest, and RUL tends to be pessimistic there ([life-stage slices](reports/tables/slices_field.md)).
 
 ## Ethical and safety notes
 - A confident-looking RUL for a battery in service can be wrong in ways that matter. Treat output as a research estimate with the stated coverage, not as a guarantee. Where an interval is marked uninformative, do not use it.

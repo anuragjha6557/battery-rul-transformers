@@ -1,0 +1,176 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >-
+  Battery RUL field API (ADR-0023). Lambda container image behind a public Function URL;
+  scales to zero (no idle compute cost). Deployed by .github/workflows/deploy-aws.yml.
+
+Parameters:
+  ImageUri:
+    Type: String
+    Description: ECR image URI of serving/Dockerfile, tagged with the git SHA.
+  ModelBucket:
+    Type: String
+    Description: Bucket created by infra/bootstrap.yaml (holds models/field/<sha>/).
+  ModelPrefix:
+    Type: String
+    Description: Key prefix of the field ONNX bundle, e.g. models/field/<git sha>
+  ReservedConcurrency:
+    Type: String
+    Default: "2"
+    Description: >-
+      Hard cap on concurrent executions (bounds the cost of abuse of the public URL). Set to ""
+      if the account's total concurrency limit is 10 (new accounts), where any reservation fails.
+
+Conditions:
+  CapConcurrency: !Not [!Equals [!Ref ReservedConcurrency, ""]]
+
+Resources:
+  ApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/battery-rul-api
+      RetentionInDays: 7
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: ApiLogGroup
+    Properties:
+      FunctionName: battery-rul-api
+      Description: SOH, SOH forecast and RUL with conformal intervals from BMS signals (ONNX).
+      PackageType: Image
+      ImageUri: !Ref ImageUri
+      Architectures: [x86_64]
+      MemorySize: 2048
+      Timeout: 30
+      ReservedConcurrentExecutions:
+        !If [CapConcurrency, !Ref ReservedConcurrency, !Ref AWS::NoValue]
+      Environment:
+        Variables:
+          MODEL_URI: !Sub s3://${ModelBucket}/${ModelPrefix}/
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: s3:GetObject
+              Resource: !Sub arn:aws:s3:::${ModelBucket}/models/*
+            - Effect: Allow
+              Action: s3:ListBucket
+              Resource: !Sub arn:aws:s3:::${ModelBucket}
+              Condition:
+                StringLike:
+                  s3:prefix: models/*
+
+  ApiUrl:
+    Type: AWS::Lambda::Url
+    Properties:
+      TargetFunctionArn: !GetAtt ApiFunction.Arn
+      AuthType: NONE
+      Cors:
+        AllowOrigins: ["*"]
+        AllowMethods: [GET, POST]
+        AllowHeaders: [content-type]
+        MaxAge: 3600
+
+  # A public (AuthType NONE) URL needs both permissions (Lambda, October 2025 onwards).
+  ApiUrlPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ApiFunction
+      Action: lambda:InvokeFunctionUrl
+      Principal: "*"
+      FunctionUrlAuthType: NONE
+
+  ApiInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ApiFunction
+      Action: lambda:InvokeFunction
+      Principal: "*"
+      InvokedViaFunctionUrl: true
+
+  # Metrics from the JSON request log lines of battery_rul.serve.api (3 custom metrics, all
+  # within the CloudWatch free tier of 10).
+  RequestsMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref ApiLogGroup
+      FilterPattern: '{ $.event = "predict" }'
+      MetricTransformations:
+        - MetricNamespace: BatteryRulApi
+          MetricName: Requests
+          MetricValue: "1"
+          Dimensions:
+            - Key: Protocol
+              Value: $.protocol
+
+  LatencyMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref ApiLogGroup
+      FilterPattern: '{ $.event = "predict" && $.status = 200 }'
+      MetricTransformations:
+        - MetricNamespace: BatteryRulApi
+          MetricName: LatencyMs
+          MetricValue: $.latency_ms
+          Unit: Milliseconds
+
+  OodMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref ApiLogGroup
+      FilterPattern: '{ $.event = "predict" && $.is_ood IS TRUE }'
+      MetricTransformations:
+        - MetricNamespace: BatteryRulApi
+          MetricName: OodRequests
+          MetricValue: "1"
+          Dimensions:
+            - Key: Protocol
+              Value: $.protocol
+
+  ServerErrorMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref ApiLogGroup
+      FilterPattern: '{ $.event = "predict" && $.status = 500 }'
+      MetricTransformations:
+        - MetricNamespace: BatteryRulApi
+          MetricName: ServerErrors
+          MetricValue: "1"
+          DefaultValue: 0
+
+  ServerErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: battery-rul-api-5xx
+      AlarmDescription: The API returned HTTP 500 (unhandled exception inside a request).
+      Namespace: BatteryRulApi
+      MetricName: ServerErrors
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+
+  ErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: battery-rul-api-errors
+      AlarmDescription: Lambda invocation errors (crash, timeout, out of memory).
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref ApiFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+
+Outputs:
+  FunctionUrl:
+    Description: Public HTTPS endpoint (GET /health, GET /protocols, POST /predict/{protocol})
+    Value: !GetAtt ApiUrl.FunctionUrl
+  FunctionName:
+    Value: !Ref ApiFunction
