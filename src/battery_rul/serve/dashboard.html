@@ -78,7 +78,7 @@ h2 { font-size: 16px; margin: 0 0 2px; }
   white-space: nowrap; display: none; z-index: 2; }
 .tip b { font-variant-numeric: tabular-nums; }
 table { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
-th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+th, td { text-align: left; padding: 5px 4px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
 th { color: var(--ink-2); font-weight: 600; }
 .signals { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
 .sig .t { font-size: 13px; color: var(--ink-2); }
@@ -138,8 +138,8 @@ pre { max-height: 340px; overflow: auto; background: var(--surface); border: 1px
     </div>
     <div class="card">
       <h2>Forecast</h2>
-      <p class="cap">Predicted health ahead, with the 90 % range. "Wide" means the range is too wide to act on.</p>
-      <div style="overflow-x:auto"><table id="fc"><thead><tr><th>Ahead</th><th>Cycle</th><th>SOH</th><th>90 % range</th><th></th></tr></thead><tbody></tbody></table></div>
+      <p class="cap">Predicted health ahead, with the 90 % range. <span style="color:var(--good-text)">✓</span> = narrow enough to act on, <span style="color:var(--muted)">~</span> = too wide to act on.</p>
+      <div style="overflow-x:auto"><table id="fc"><thead><tr><th>Ahead</th><th>Cycle</th><th>SOH</th><th>90 % range (%)</th><th></th></tr></thead><tbody></tbody></table></div>
     </div>
   </div>
 
@@ -374,7 +374,7 @@ function hover(box, svg, g, rowsFn) {
 
 /* ---------- forecast table ---------- */
 function renderForecast(d) {
-  $("fc").querySelector("tbody").innerHTML = d.forecast.map((f) => `<tr><td>+${f.horizon}</td><td>${f.cycle}</td><td><b>${pct(f.soh)}</b></td><td>${(f.lo * 100).toFixed(1)}–${pct(f.hi)}</td><td>${f.useful ? '<span title="narrow enough to act on" style="color:var(--good-text)">✓ useful</span>' : '<span title="range too wide to act on" style="color:var(--muted)">~ wide</span>'}</td></tr>`).join("");
+  $("fc").querySelector("tbody").innerHTML = d.forecast.map((f) => `<tr><td>+${f.horizon}</td><td>${f.cycle}</td><td><b>${pct(f.soh)}</b></td><td>${(f.lo * 100).toFixed(1)}–${(f.hi * 100).toFixed(1)}</td><td>${f.useful ? '<span title="narrow enough to act on" aria-label="useful" style="color:var(--good-text)">✓</span>' : '<span title="range too wide to act on" aria-label="too wide" style="color:var(--muted)">~</span>'}</td></tr>`).join("");
 }
 
 /* ---------- signals small multiples ---------- */
