@@ -147,6 +147,16 @@ def interval_index(levels: tuple[float, ...] | None, alpha: float) -> tuple[int,
     return lo, hi
 
 
+def window_inputs(ss: SampleSet) -> tuple[np.ndarray, np.ndarray]:
+    """ONNX inputs ``hist`` (n, L, C+1) and ``tab`` (n, 1) exactly as ``NeuralModel._x`` builds
+    them (before tab standardisation, which happens inside the graph)."""
+    hist = np.concatenate(
+        [np.nan_to_num(ss.x_hist.astype(np.float32)), ss.hist_mask[..., None].astype(np.float32)],
+        axis=2,
+    )
+    return hist, ss.x_tab.astype(np.float32)
+
+
 def useful(lo: float, hi: float, point: float) -> bool:
     """ADR-0019 informativeness of an SOH interval."""
     return bool(hi - lo < USEFUL_FRAC * max(point - THETA, 0.005))
@@ -162,34 +172,56 @@ class FieldTask:
 
 
 class FieldPredictor:
-    """Loads ``<dir>/field_meta.json`` and its member checkpoints (``train_deploy_field.py``)."""
+    """Loads ``<dir>/field_meta.json`` and its member checkpoints (``train_deploy_field.py``).
+
+    :class:`OnnxFieldPredictor` serves the same models from their ONNX export without torch;
+    both share every step except running the network (``_predict``).
+    """
 
     def __init__(self, protocol_dir: str | Path) -> None:
         from battery_rul.train.transfer import load_pretrained
 
         d = Path(protocol_dir)
-        self.meta: dict[str, Any] = json.loads((d / "field_meta.json").read_text())
-        self.protocol = str(self.meta["protocol"])
-        self.feature_set = str(self.meta["feature_set"])
-        self.channels = tuple(self.meta["channels"])
-        self.inputs = list(self.meta["inputs"])
-        self.scaler = FoldScaler.from_stats(
-            self.meta["scaler"]["mean"], self.meta["scaler"]["scale"]
-        )
-        self.tasks: dict[str, FieldTask] = {}
+        meta: dict[str, Any] = json.loads((d / "field_meta.json").read_text())
+        tasks = {}
         for task in TASKS:
-            m = self.meta["tasks"][task]
-            self.tasks[task] = FieldTask(
+            m = meta["tasks"][task]
+            tasks[task] = FieldTask(
                 members=[load_pretrained(d / f, device="cpu") for f in m["members"]],
                 lookback=int(m["lookback"]),
                 horizons=tuple(int(h) for h in m["horizons"]),
                 correction={str(k): float(v) for k, v in m["cqr_correction"].items()},
                 alpha=float(m["alpha"]),
             )
-        o = self.meta["ood"]
-        self._ood_mu = np.asarray(o["mean"], dtype=np.float64)
-        self._ood_prec = np.linalg.pinv(np.asarray(o["cov"], dtype=np.float64))
-        self._ood_thr = float(o["threshold"])
+        o = meta["ood"]
+        self._setup(
+            meta,
+            dict(meta["scaler"]["mean"]),
+            dict(meta["scaler"]["scale"]),
+            tasks,
+            np.asarray(o["mean"], dtype=np.float64),
+            np.linalg.pinv(np.asarray(o["cov"], dtype=np.float64)),
+            float(o["threshold"]),
+        )
+
+    def _setup(
+        self,
+        meta: dict[str, Any],
+        scaler_mean: dict[str, float],
+        scaler_scale: dict[str, float],
+        tasks: dict[str, FieldTask],
+        ood_mu: np.ndarray,
+        ood_prec: np.ndarray,
+        ood_thr: float,
+    ) -> None:
+        self.meta = meta
+        self.protocol = str(meta["protocol"])
+        self.feature_set = str(meta["feature_set"])
+        self.channels = tuple(meta["channels"])
+        self.inputs = list(meta["inputs"])
+        self.scaler = FoldScaler.from_stats(scaler_mean, scaler_scale)
+        self.tasks = tasks
+        self._ood_mu, self._ood_prec, self._ood_thr = ood_mu, ood_prec, ood_thr
 
     def prepare(self, df: pd.DataFrame) -> tuple[Any, pd.DataFrame, dict[str, int]]:
         cyc = validate_field(df, self.inputs, self.protocol)
@@ -284,3 +316,56 @@ class FieldPredictor:
             "heldout": self.meta.get("heldout", {}),
             "model": self.meta.get("model_version", "itransformer field"),
         }
+
+
+class OnnxFieldPredictor(FieldPredictor):
+    """The field models served from ``scripts/export_onnx_field.py`` output, without torch.
+
+    Reads ``<dir>/field_serve_meta.json`` and ``<dir>/{soh,forecast,rul}.onnx``. Each graph
+    averages all cross-fit members (``serve.onnx_field.FieldWrapper``) and returns the sorted
+    quantiles; the point is the 0.5 quantile, as in ``NeuralModel.predict``. Everything else
+    (validation, cleaning, scaling, windows, CQR, OOD, output JSON) is the inherited code.
+    """
+
+    def __init__(self, protocol_dir: str | Path) -> None:
+        import onnxruntime as ort
+
+        d = Path(protocol_dir)
+        meta: dict[str, Any] = json.loads((d / "field_serve_meta.json").read_text())
+        ch = list(meta["channels"])
+        opts = ort.SessionOptions()
+        opts.intra_op_num_threads = 1
+        self._levels: dict[str, tuple[float, ...]] = {}
+        tasks = {}
+        for task in TASKS:
+            m = meta["tasks"][task]
+            sess = ort.InferenceSession(
+                str(d / f"{task}.onnx"), opts, providers=["CPUExecutionProvider"]
+            )
+            tasks[task] = FieldTask(
+                members=[sess],
+                lookback=int(m["lookback"]),
+                horizons=tuple(int(h) for h in m["horizons"]),
+                correction={str(k): float(v) for k, v in m["cqr_correction"].items()},
+                alpha=float(m["alpha"]),
+            )
+            self._levels[task] = tuple(float(q) for q in m["quantiles"])
+        o = meta["ood"]
+        self._setup(
+            meta,
+            dict(zip(ch, meta["scaler"]["mean"], strict=True)),
+            dict(zip(ch, meta["scaler"]["scale"], strict=True)),
+            tasks,
+            np.asarray(o["mean"], dtype=np.float64),
+            np.asarray(o["precision"], dtype=np.float64),
+            float(o["threshold"]),
+        )
+
+    def _predict(self, task: str, prepared: Any) -> tuple[SampleSet, Prediction]:
+        t = self.tasks[task]
+        ss = latest_sample(prepared, task, t.lookback, t.horizons, self.feature_set)
+        hist, tab = window_inputs(ss)
+        q = t.members[0].run(None, {"hist": hist, "tab": tab})[0].astype(np.float64)
+        levels = self._levels[task]
+        mid = int(np.argmin(np.abs(np.asarray(levels) - 0.5)))
+        return ss, Prediction(point=q[:, :, mid], quantiles=q, quantile_levels=levels)

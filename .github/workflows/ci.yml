@@ -45,3 +45,38 @@ jobs:
 
       - name: CLI smoke test
         run: uv run battery-rul --help
+
+  container:
+    # ADR-0023: build the AWS Lambda image and run the API contract test against the deployed
+    # field models (pinned Space revision) through the Lambda Runtime Interface Emulator.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Fetch the deployed field ONNX models (pinned HF Space revision)
+        run: >
+          uv run --no-project --python 3.12 --with "huggingface_hub>=0.25"
+          python serving/fetch_models.py --revision "$(cat serving/models_revision.txt)" --out models_dl
+
+      - name: Build the Lambda image
+        run: docker build -f serving/Dockerfile -t battery-rul-api:ci .
+
+      - name: Image size
+        run: docker image ls battery-rul-api:ci --format 'image size {{.Size}}'
+
+      - name: Start the container (Lambda Runtime Interface Emulator)
+        run: |
+          docker run -d --name api -p 9000:8080 \
+            -v "$PWD/models_dl/field:/opt/models:ro" battery-rul-api:ci
+          sleep 3
+
+      - name: API contract test (all parity vectors, health, 400)
+        run: python3 serving/contract_test.py --rie http://localhost:9000
+
+      - name: Container logs
+        if: always()
+        run: docker logs api 2>&1 | tail -50

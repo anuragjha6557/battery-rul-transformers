@@ -35,6 +35,11 @@ app = [
     "onnx>=1.16",
     "onnxruntime>=1.19",
 ]
+serve = [
+    "fastapi>=0.115",
+    "mangum>=0.19",
+    "onnxruntime>=1.19",
+]
 
 [project.scripts]
 battery-rul = "battery_rul.cli:app"
@@ -50,6 +55,7 @@ dev = [
     "pre-commit>=3.8",
     "nbstripout>=0.7",
     "pandas-stubs",
+    "httpx>=0.28.1",
 ]
 
 [build-system]

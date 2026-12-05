@@ -1,0 +1,104 @@
+name: Deploy AWS
+
+# ADR-0023: manual deploy of the field-model API to AWS Lambda (container image + Function URL).
+# One-time setup: create the zero-spend budget, deploy infra/bootstrap.yaml, then set
+#   secret   AWS_ROLE_ARN   (bootstrap output DeployRoleArn)
+#   variable AWS_REGION     (bootstrap output Region)
+#   variable MODEL_BUCKET   (bootstrap output ModelBucketName)
+# No AWS keys are stored: the job assumes the deploy role through GitHub OIDC.
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: deploy (build, push, update the stack, smoke test) or delete (tear down)
+        type: choice
+        options: [deploy, delete]
+        default: deploy
+      reserved_concurrency:
+        description: Concurrency cap ("" if the account's total Lambda concurrency is only 10)
+        type: string
+        default: "2"
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: deploy-aws
+  cancel-in-progress: false
+
+env:
+  STACK: battery-rul-api
+  ECR_REPO: battery-rul-api
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: AWS credentials (OIDC, no stored keys)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Tear down the API stack
+        if: inputs.action == 'delete'
+        run: |
+          aws cloudformation delete-stack --stack-name "$STACK"
+          aws cloudformation wait stack-delete-complete --stack-name "$STACK"
+          echo "Deleted $STACK. The bootstrap stack (bucket, ECR, role) is deleted in the console."
+
+      - name: Install uv
+        if: inputs.action == 'deploy'
+        uses: astral-sh/setup-uv@v5
+
+      - name: Fetch the field ONNX models (pinned HF Space revision)
+        if: inputs.action == 'deploy'
+        run: >
+          uv run --no-project --python 3.12 --with "huggingface_hub>=0.25"
+          python serving/fetch_models.py --revision "$(cat serving/models_revision.txt)" --out models_dl
+
+      - name: Upload the model bundle to S3 (versioned by git SHA)
+        if: inputs.action == 'deploy'
+        run: aws s3 sync models_dl/field "s3://${{ vars.MODEL_BUCKET }}/models/field/${GITHUB_SHA}/" --delete
+
+      - name: Log in to ECR
+        if: inputs.action == 'deploy'
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push the image
+        if: inputs.action == 'deploy'
+        id: image
+        run: |
+          uri="${{ steps.ecr.outputs.registry }}/${ECR_REPO}:${GITHUB_SHA}"
+          docker build -f serving/Dockerfile -t "$uri" .
+          docker push "$uri"
+          echo "uri=$uri" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy the stack (infra/template.yaml)
+        if: inputs.action == 'deploy'
+        run: |
+          aws cloudformation deploy \
+            --stack-name "$STACK" \
+            --template-file infra/template.yaml \
+            --capabilities CAPABILITY_IAM CAPABILITY_AUTO_EXPAND \
+            --no-fail-on-empty-changeset \
+            --parameter-overrides \
+              "ImageUri=${{ steps.image.outputs.uri }}" \
+              "ModelBucket=${{ vars.MODEL_BUCKET }}" \
+              "ModelPrefix=models/field/${GITHUB_SHA}" \
+              "ReservedConcurrency=${{ inputs.reserved_concurrency }}"
+
+      - name: Smoke test the live Function URL
+        if: inputs.action == 'deploy'
+        run: |
+          url=$(aws cloudformation describe-stacks --stack-name "$STACK" \
+            --query "Stacks[0].Outputs[?OutputKey=='FunctionUrl'].OutputValue" --output text)
+          echo "### API: $url" >> "$GITHUB_STEP_SUMMARY"
+          python3 serving/contract_test.py --url "$url"
