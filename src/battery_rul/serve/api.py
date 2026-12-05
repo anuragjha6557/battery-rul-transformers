@@ -9,6 +9,13 @@ Endpoints
     Liveness plus the protocols whose model files are present (models are not loaded).
 ``GET /protocols``
     Input contract per protocol: required/optional columns, lookbacks, horizons, limits.
+``GET /``
+    Redirects to ``/docs``, the interactive API page ("Try it out" runs a request).
+``GET /examples``, ``GET /try/{protocol}?cell=...&cycles=...``
+    Held-out demo cells bundled with the service (``EXAMPLES_DIR``, default
+    ``app/examples/field``): ``/try`` runs the model on one of them, so anyone can see a real
+    prediction from a browser link. ``cycles`` keeps only the first N cycles (an earlier
+    point in the cell's life).
 ``POST /predict/{protocol}``
     Body: JSON ``{"cell_id": "...", "cycles": [{"cycle_idx": 1, ...}, ...]}`` (one object per
     cycle) or ``text/csv`` with a header row. Returns :meth:`FieldPredictor.predict` output plus
@@ -34,13 +41,14 @@ import io
 import json
 import os
 import time
+from collections.abc import Awaitable, Callable
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
-from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import JSONResponse, RedirectResponse
 
 from battery_rul.serve.field import (
     MAX_CYCLES,
@@ -54,6 +62,15 @@ from battery_rul.serve.field import (
 API_VERSION = "1"
 MAX_BODY_BYTES = 6_000_000  #: Lambda Function URL payload limit (6 MB)
 META = "field_serve_meta.json"
+DEMOS = "demos.json"  #: written by scripts/make_field_examples.py next to the demo CSVs
+_JSON_EXAMPLE = {
+    "cell_id": "my-cell",
+    "cycles": [
+        {"cycle_idx": 1, "cv_time_s": 812.0, "ir_ohm": 0.071, "rest_before_s": 1800.0},
+        {"cycle_idx": 2, "cv_time_s": 805.0, "ir_ohm": 0.071, "rest_before_s": 1800.0},
+        "... one object per cycle; GET /protocols lists the columns per protocol",
+    ],
+}
 
 app = FastAPI(
     title="Battery RUL field API",
@@ -169,16 +186,60 @@ def protocols() -> dict[str, Any]:
     return out
 
 
-@app.post("/predict/{protocol}")
-async def predict(protocol: str, request: Request) -> JSONResponse:
+def examples_dir() -> Path:
+    return Path(os.environ.get("EXAMPLES_DIR", "app/examples/field"))
+
+
+def demo_cells() -> list[dict[str, Any]]:
+    """Bundled held-out demo cells whose CSV and protocol model are both present."""
+    d = examples_dir()
+    if not (d / DEMOS).exists():
+        return []
+    have = set(available())
+    out = []
+    for m in json.loads((d / DEMOS).read_text()):
+        if m["protocol"] in have and (d / f"{m['name']}.csv").exists():
+            out.append(m)
+    return out
+
+
+@app.get("/", include_in_schema=False)
+def root() -> RedirectResponse:
+    return RedirectResponse("/docs")
+
+
+@app.get("/examples", summary="Demo cells you can run with /try")
+def examples() -> dict[str, Any]:
+    return {
+        "examples": [
+            {
+                "protocol": m["protocol"],
+                "cell": m["cell"],
+                "split": m.get("split"),
+                "n_cycles": m.get("n_cycles"),
+                "label": m.get("label"),
+                "try": f"/try/{m['protocol']}?cell={m['cell']}",
+            }
+            for m in demo_cells()
+        ]
+    }
+
+
+async def _serve(
+    protocol: str,
+    load: Callable[[], Awaitable[tuple[pd.DataFrame, str | None]]],
+    extra: dict[str, Any] | None = None,
+    mode: str = "upload",
+) -> JSONResponse:
+    """Validate, predict, log one JSON line, respond. ``load`` returns (cycles, cell_id)."""
     t0 = time.perf_counter()
-    rec: dict[str, Any] = {"protocol": protocol}
+    rec: dict[str, Any] = {"protocol": protocol, "mode": mode}
     try:
         if protocol not in PROTOCOLS:
             raise HTTPException(404, f"unknown protocol {protocol!r}; use one of {PROTOCOLS}")
         if protocol not in available():
             raise HTTPException(503, f"model files for {protocol!r} are not available")
-        df, cell = await _read_table(request)
+        df, cell = await load()
         rec["n_cycles"] = len(df)
         if len(df) > MAX_CYCLES:
             raise HTTPException(413, f"{len(df)} cycles > limit {MAX_CYCLES}")
@@ -198,9 +259,61 @@ async def predict(protocol: str, request: Request) -> JSONResponse:
     ms = _ms(t0)
     rec |= {"status": 200, "latency_ms": ms, **_summary(out)}
     _log(rec)
-    return JSONResponse(
-        {"cell_id": cell, "api_version": API_VERSION, "latency_ms": ms, **out}, status_code=200
-    )
+    body: dict[str, Any] = {"cell_id": cell, "api_version": API_VERSION, "latency_ms": ms}
+    if extra:
+        body["example"] = extra
+    return JSONResponse({**body, **out}, status_code=200)
+
+
+@app.get("/try/{protocol}", summary="Run the model on a bundled held-out demo cell")
+async def try_example(
+    protocol: str,
+    cell: str | None = Query(None, description="Demo cell (GET /examples); default: the first"),
+    cycles: int | None = Query(
+        None, ge=MIN_CYCLES, description="Use only the first N cycles (an earlier life stage)"
+    ),
+) -> JSONResponse:
+    cands = [m for m in demo_cells() if m["protocol"] == protocol]
+    if cell is not None:
+        cands = [m for m in cands if m["cell"].lower() == cell.lower()]
+    meta = cands[0] if cands else None
+
+    async def load() -> tuple[pd.DataFrame, str | None]:
+        if meta is None:
+            raise HTTPException(404, f"no demo cell {cell!r} for {protocol!r}; see GET /examples")
+        df = pd.read_csv(examples_dir() / f"{meta['name']}.csv")
+        return (df if cycles is None else df.iloc[:cycles]), str(meta["cell"])
+
+    extra = None
+    if meta is not None:
+        n = int(meta.get("n_cycles") or 0)
+        extra = {
+            "cell": meta["cell"],
+            "label": meta.get("label"),
+            "cycles_used": min(cycles, n) if cycles and n else n,
+            "cycles_available": n,
+            "note": "Held out from training. Change ?cycles=N to predict from an earlier point.",
+        }
+    return await _serve(protocol, load, extra, mode="example")
+
+
+@app.post(
+    "/predict/{protocol}",
+    summary="Predict from your own cycle history (JSON rows or CSV)",
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "application/json": {"example": _JSON_EXAMPLE},
+                "text/csv": {
+                    "example": "cycle_idx,cv_time_s,ir_ohm,rest_before_s\n1,812,0.071,1800\n"
+                },
+            },
+        }
+    },
+)
+async def predict(protocol: str, request: Request) -> JSONResponse:
+    return await _serve(protocol, lambda: _read_table(request))
 
 
 def _ms(t0: float) -> float:

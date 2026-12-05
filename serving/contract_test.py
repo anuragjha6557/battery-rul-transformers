@@ -46,11 +46,12 @@ class Target:
     ) -> tuple[int, Any]:
         if not self.rie:
             return _http(self.base + path, body.encode() or None, ctype, method)
+        path, _, query = path.partition("?")
         event = {
             "version": "2.0",
             "routeKey": "$default",
             "rawPath": path,
-            "rawQueryString": "",
+            "rawQueryString": query,
             "headers": {"content-type": ctype, "host": "localhost"},
             "requestContext": {
                 "http": {"method": method, "path": path, "sourceIp": "127.0.0.1"},
@@ -119,10 +120,21 @@ def main() -> int:
         for d in diffs[:5]:
             print("     ", d)
 
+    status, ex = t.call("GET", "/examples")
+    assert status == 200 and ex["examples"], (status, ex)
+    for e in ex["examples"]:
+        status, body = t.call("GET", e["try"])
+        ok = status == 200 and 0.0 < body["soh_now"]["soh"] < 2.0
+        failed += not ok
+        soh = body.get("soh_now", {}).get("soh") if isinstance(body, dict) else None
+        print(f"{'ok  ' if ok else 'FAIL'} GET {e['try']:<32} SOH {soh}")
+
     status, body = t.call("POST", "/predict/nasa", "cycle_idx\n1\n2\n")
     assert status == 400, (status, body)
     print("bad upload -> 400:", body["detail"][:80])
-    print(f"{len(vectors) - failed}/{len(vectors)} vectors match")
+    n = len(vectors) + len(ex["examples"])
+    k = len(ex["examples"])
+    print(f"{n - failed}/{n} checks pass ({len(vectors)} parity vectors, {k} demo cells)")
     return 1 if failed else 0
 
 

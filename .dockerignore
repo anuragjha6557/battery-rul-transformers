@@ -1,7 +1,8 @@
-# Only serving/, pyproject.toml, README.md and src/ are needed by serving/Dockerfile.
+# Only serving/, pyproject.toml, README.md, src/ and the demo cells are needed by serving/Dockerfile.
 *
 !serving/
 !pyproject.toml
 !README.md
 !src/
+!app/examples/field/
 src/**/__pycache__

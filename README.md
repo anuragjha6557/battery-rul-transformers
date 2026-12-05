@@ -2,6 +2,8 @@
 
 [![CI](https://github.com/anuragjha6557/battery-rul-transformers/actions/workflows/ci.yml/badge.svg)](https://github.com/anuragjha6557/battery-rul-transformers/actions/workflows/ci.yml)
 [![Demo](https://img.shields.io/badge/demo-Hugging%20Face%20Space-yellow)](https://huggingface.co/spaces/anurag6557/battery-rul-itransformer-v2)
+[![Try the API](https://img.shields.io/badge/%E2%96%B6%20try%20the%20API-live%20prediction-brightgreen)](https://clg3fsjwjjke4xbjmcutnzlhqe0zzzlr.lambda-url.us-east-2.on.aws/try/nasa?cell=B0018)
+[![API docs](https://img.shields.io/badge/API-interactive%20docs-blue)](https://clg3fsjwjjke4xbjmcutnzlhqe0zzzlr.lambda-url.us-east-2.on.aws/docs)
 
 A leakage-free benchmark for lithium-ion battery **State-of-Health (SOH) estimation, capacity forecasting and Remaining-Useful-Life (RUL) prediction**. It covers NASA PCoE, CALCE and Toyota/MIT-Stanford (Severson 2019, 124 LFP cells), and adds **iTransformer-v2**: inverted-attention forecasting with direct multi-horizon quantile heads and conformal (CQR) prediction intervals.
 
@@ -16,6 +18,38 @@ A leakage-free benchmark for lithium-ion battery **State-of-Health (SOH) estimat
 | How is it served? | Live in-browser demo (lab + field modes), and a live HTTP API on AWS Lambda (field models, ONNX, ~30 ms per request on one CPU thread, of which the network is ~2 ms), contract-tested in CI and after every deploy | [ADR-0022](docs/decisions/0022-field-deployment.md), [ADR-0023](docs/decisions/0023-serverless-serving.md) |
 
 "Field" here means the public lab datasets restricted to the signals a BMS can measure (no capacity or SOH input): a field-conditions stress test, not EV-fleet telemetry.
+
+### Try it yourself
+**In the browser, no code.** Each link runs the field model on a battery cell it never saw in training and returns the prediction as JSON:
+
+| Protocol | Whole history | Earlier in life |
+|---|---|---|
+| NASA (B0018) | [run](https://clg3fsjwjjke4xbjmcutnzlhqe0zzzlr.lambda-url.us-east-2.on.aws/try/nasa?cell=B0018) | [first 60 cycles](https://clg3fsjwjjke4xbjmcutnzlhqe0zzzlr.lambda-url.us-east-2.on.aws/try/nasa?cell=B0018&cycles=60) |
+| CALCE (CS2_38) | [run](https://clg3fsjwjjke4xbjmcutnzlhqe0zzzlr.lambda-url.us-east-2.on.aws/try/calce?cell=CS2_38) | [first 300 cycles](https://clg3fsjwjjke4xbjmcutnzlhqe0zzzlr.lambda-url.us-east-2.on.aws/try/calce?cell=CS2_38&cycles=300) |
+| Toyota (b3c44) | [run](https://clg3fsjwjjke4xbjmcutnzlhqe0zzzlr.lambda-url.us-east-2.on.aws/try/toyota?cell=b3c44) | [first 300 cycles](https://clg3fsjwjjke4xbjmcutnzlhqe0zzzlr.lambda-url.us-east-2.on.aws/try/toyota?cell=b3c44&cycles=300) |
+
+- **More cells:** [`/examples`](https://clg3fsjwjjke4xbjmcutnzlhqe0zzzlr.lambda-url.us-east-2.on.aws/examples) lists every demo cell.
+- **Interactive API page:** [`/docs`](https://clg3fsjwjjke4xbjmcutnzlhqe0zzzlr.lambda-url.us-east-2.on.aws/docs). Open an endpoint, click **Try it out**, then **Execute**.
+- **Graphical demo:** the [Hugging Face Space](https://huggingface.co/spaces/anurag6557/battery-rul-itransformer-v2), with charts.
+- **Speed:** the first request after a quiet period takes about 7 s while the models load; later ones take well under a second.
+
+**From a terminal, no clone.** This sends a test cell's signals to the API:
+```bash
+curl -s https://raw.githubusercontent.com/anuragjha6557/battery-rul-transformers/main/app/examples/field/nasa_B0018.csv \
+  | curl -s -X POST https://clg3fsjwjjke4xbjmcutnzlhqe0zzzlr.lambda-url.us-east-2.on.aws/predict/nasa -H 'content-type: text/csv' --data-binary @-
+```
+
+**After cloning.** This checks the live API against the expected outputs stored in the repo (Python 3 only, no installs):
+```bash
+python3 serving/contract_test.py --url https://clg3fsjwjjke4xbjmcutnzlhqe0zzzlr.lambda-url.us-east-2.on.aws
+```
+It runs 9 stored test cases, the 8 demo cells and one bad upload, and prints `17/17 checks pass`.
+
+**Reading the result:**
+- `soh_now`: the current state of health (1.0 = new, 0.8 = end of life), with a 90 % interval `lo`–`hi`. `useful` says whether the interval is narrow enough to act on.
+- `forecast`: SOH at future cycles, each with its own interval.
+- `rul`: cycles left until 80 % SOH, with an interval. `already_below_threshold` means the cell is past end of life.
+- `ood`: whether the input looks unlike the training cells. When it is set, trust the intervals less.
 
 The project was rebuilt from scratch from the idea in Jha, Dorkar, Biswas & Emadi, *iTransformer Network Based Approach for Accurate Remaining Useful Life Prediction in Lithium-Ion Batteries*, IEEE ITEC 2024 ([doi:10.1109/ITEC60657.2024.10598898](https://doi.org/10.1109/ITEC60657.2024.10598898)). The paper's reported numbers were deliberately **not** used as a target.
 

@@ -155,3 +155,53 @@ def function_url_event(method: str, path: str, body: str = "") -> dict[str, Any]
         "body": body,
         "isBase64Encoded": False,
     }
+
+
+@pytest.fixture
+def examples(
+    deployed: tuple[FieldPredictor, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Path:
+    fp = deployed[0]
+    df = upload()[[c for c in fp.inputs if c in upload().columns]]
+    df.to_csv(tmp_path / "nasa_C9.csv", index=False)
+    demos = [
+        {"name": "nasa_C9", "protocol": "nasa", "cell": "C9", "split": "test", "n_cycles": len(df)},
+        {"name": "toyota_x", "protocol": "toyota", "cell": "x", "n_cycles": 5},  # no model
+    ]
+    (tmp_path / "demos.json").write_text(json.dumps(demos))
+    monkeypatch.setenv("EXAMPLES_DIR", str(tmp_path))
+    return tmp_path
+
+
+def test_examples_and_try(
+    client: TestClient, deployed: tuple[FieldPredictor, Path], examples: Path
+) -> None:
+    ex = client.get("/examples").json()["examples"]
+    assert [e["cell"] for e in ex] == ["C9"]  # the toyota demo has no model here
+    assert ex[0]["try"] == "/try/nasa?cell=C9"
+
+    fp = deployed[0]
+    df = upload()[[c for c in fp.inputs if c in upload().columns]]
+    r = client.get("/try/nasa", params={"cell": "c9"})  # case-insensitive
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["cell_id"] == "C9" and body["example"]["cycles_used"] == len(df)
+    assert body["soh_now"]["soh"] == pytest.approx(fp.predict(df)["soh_now"]["soh"], abs=1e-5)
+
+    r = client.get("/try/nasa", params={"cycles": 20})
+    assert r.status_code == 200 and r.json()["n_cycles"] == 20
+    assert r.json()["example"]["cycles_used"] == 20
+    assert r.json()["soh_now"]["soh"] == pytest.approx(
+        fp.predict(df.iloc[:20])["soh_now"]["soh"], abs=1e-5
+    )
+
+
+def test_try_errors_and_docs(client: TestClient, examples: Path) -> None:
+    assert client.get("/try/nasa", params={"cell": "nope"}).status_code == 404
+    assert client.get("/try/tesla").status_code == 404
+    assert client.get("/try/nasa", params={"cycles": 2}).status_code == 422  # below MIN_CYCLES
+    r = client.get("/", follow_redirects=False)
+    assert r.status_code in (302, 307) and r.headers["location"] == "/docs"
+    assert client.get("/docs").status_code == 200
+    paths = client.get("/openapi.json").json()["paths"]
+    assert {"/try/{protocol}", "/examples", "/predict/{protocol}"} <= set(paths)

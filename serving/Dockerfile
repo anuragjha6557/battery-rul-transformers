@@ -14,7 +14,11 @@ COPY src /tmp/pkg/src
 RUN pip install --no-cache-dir --no-deps /tmp/pkg && rm -rf /tmp/pkg \
     && python -c "import sys; sys.modules['torch'] = None; import battery_rul.serve.api"
 
+# Held-out demo cells for GET /try (1.2 MB of CSV, from scripts/make_field_examples.py).
+COPY app/examples/field/ /opt/examples/
+
 ENV MODEL_DIR=/opt/models \
+    EXAMPLES_DIR=/opt/examples \
     MODEL_CACHE=/tmp/models \
     OMP_NUM_THREADS=1
 
