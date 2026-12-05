@@ -94,6 +94,17 @@ jobs:
           docker push "$uri"
           echo "uri=$uri" >> "$GITHUB_OUTPUT"
 
+      - name: Remove a stack left in ROLLBACK_COMPLETE by a failed first create
+        if: inputs.action == 'deploy'
+        run: |
+          status=$(aws cloudformation describe-stacks --stack-name "$STACK" \
+            --query "Stacks[0].StackStatus" --output text 2>/dev/null || echo NONE)
+          echo "current stack status: $status"
+          if [ "$status" = "ROLLBACK_COMPLETE" ]; then
+            aws cloudformation delete-stack --stack-name "$STACK"
+            aws cloudformation wait stack-delete-complete --stack-name "$STACK"
+          fi
+
       - name: Deploy the stack (infra/template.yaml)
         if: inputs.action == 'deploy'
         run: |
@@ -107,6 +118,13 @@ jobs:
               "ModelBucket=${{ vars.MODEL_BUCKET }}" \
               "ModelPrefix=models/field/${GITHUB_SHA}" \
               "ReservedConcurrency=${{ inputs.reserved_concurrency }}"
+
+      - name: Why the stack failed (CloudFormation events)
+        if: failure() && inputs.action == 'deploy'
+        run: |
+          aws cloudformation describe-stack-events --stack-name "$STACK" \
+            --query "StackEvents[?contains(ResourceStatus, 'FAILED')].[Timestamp,LogicalResourceId,ResourceStatus,ResourceStatusReason]" \
+            --output text | head -20 || true
 
       - name: Smoke test the live Function URL
         if: inputs.action == 'deploy'
