@@ -51,6 +51,7 @@
   - a private, encrypted, versioned model bucket.
 
   No AWS keys are stored anywhere.
+  - **Amendment 1 (2026-12-05):** GitHub now issues OIDC `sub` claims with immutable ids (`repo:anuragjha6557@67336336/battery-rul-transformers@1459190109:ref:refs/heads/main`). The first deploys failed with `Not authorized to perform sts:AssumeRoleWithWebIdentity`, because the trust policy expected the legacy `repo:owner/name:ref:...` form. The policy now accepts exactly those two strings. The ids are template parameters, so a re-created repository with the same name cannot deploy. The deploy workflow prints the token's claims (never the token) before the AWS login.
 - **CI and deploy:**
   - The `container` CI job builds the image and runs `serving/contract_test.py` through the Lambda Runtime Interface Emulator. It checks all 9 committed parity vectors (`tests/web/field_vectors.json`), health, and a 400.
   - `deploy-aws.yml` is manual only: deploy, then a smoke test of the live URL; or delete.
