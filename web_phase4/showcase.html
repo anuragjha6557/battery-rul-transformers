@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phase 4 Results</title>
+<meta name="description" content="Phase 4: diagnosing the field battery model and fixing it with cell-relative features and V2 smoothing.">
+<style>
+:root { color-scheme: light; --page: #f9f9f7; --card: #fff; --ink: #0b0b0b; --ink-2: #52514e; --muted: #898781; --grid: #e1e0d9;
+  --border: rgba(11,11,11,.10); --s1: #2a78d6; --good: #006300; --bad: #b42d2d; --tint: #eaf2fc; --tint-bad: #fbecea; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { color-scheme: dark; --page: #0d0d0d; --card: #1a1a19; --ink: #f0efec; --ink-2: #c3c2b7;
+  --grid: #2c2c2a; --border: rgba(255,255,255,.10); --s1: #3987e5; --good: #0ca30c; --bad: #e66767; --tint: #16263a; --tint-bad: #2c1716; } }
+:root[data-theme="dark"] { color-scheme: dark; --page: #0d0d0d; --card: #1a1a19; --ink: #f0efec; --ink-2: #c3c2b7;
+  --grid: #2c2c2a; --border: rgba(255,255,255,.10); --s1: #3987e5; --good: #0ca30c; --bad: #e66767; --tint: #16263a; --tint-bad: #2c1716; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
+.wrap { max-width: 1060px; margin: 0 auto; padding: 20px 16px 64px; }
+nav { display: flex; gap: 16px; flex-wrap: wrap; font-size: 14px; margin-bottom: 10px; } nav a { color: var(--s1); }
+h1 { font-size: 28px; margin: 0 0 6px; line-height: 1.2; } h2 { font-size: 20px; margin: 0 0 6px; } h3 { font-size: 15px; margin: 12px 0 4px; }
+p, li { color: var(--ink-2); max-width: 78ch; } p { margin: 0 0 8px; }
+section { margin-top: 36px; }
+.step { font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-top: 10px; min-width: 0; }
+.callout { background: var(--tint); border-radius: 12px; padding: 14px 16px; margin-top: 10px; }
+.callout.bad { background: var(--tint-bad); }
+.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
+.tile .n { font-size: 26px; font-weight: 700; } .tile .l { font-size: 13px; color: var(--ink-2); }
+img { max-width: 100%; display: block; border-radius: 8px; background: #fff; }
+.tablewrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; } th { color: var(--ink-2); font-weight: 600; }
+td.good { color: var(--good); font-weight: 700; } td.bad { color: var(--bad); }
+.cap { font-size: 13px; color: var(--muted); margin-top: 6px; }
+@media (max-width: 760px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav><a href="index.html">Dashboard</a><b>Results</b><a href="trajectories.html">Trajectories</a><a href="https://github.com/anuragjha6557/battery-rul-transformers/tree/phase-4-coherence" target="_blank" rel="noopener">GitHub (phase-4 branch)</a><a href="https://huggingface.co/spaces/anurag6557/battery-rul-itransformer-v2" target="_blank" rel="noopener">Main demo</a></nav>
+<div class="step">Phase 4 · field battery model</div>
+<h1>Diagnose first, then fix: making the field model accurate, steady and consistent</h1>
+<p>The live field model estimates a battery's state of health (SOH), forecasts it and predicts remaining useful life (RUL) from signals a battery-management system can measure. An interviewer-style review found its three outputs disagree and jitter. Phase 4 diagnosed why, fixed the inputs (cell-relative features) and the outputs (V2 smoothing), and tested both under rules written down before any result was seen.</p>
+<div class="tiles" id="tiles"></div>
+
+<section>
+  <div class="step">1 · The problem</div>
+  <h2>Three separate models, three stories</h2>
+  <p>"SOH now", the forecast and RUL come from three independently trained models. Nothing ties them together, and each predicts every cycle from scratch, so the answers jump around. Live model, every cycle of three held-out cells (orange), against the truth (grey) and Phase 4 (blue):</p>
+  <div class="card"><img src="figures/trajectories.png" alt="SOH and RUL at every cycle for three held-out cells: live model, Phase 4 and truth"></div>
+</section>
+
+<section>
+  <div class="step">2 · Diagnosis</div>
+  <h2>The limit is the data and cell-to-cell differences, not the architecture</h2>
+  <h3>The inputs are clean and track health, within each cell</h3>
+  <div class="card tablewrap"><table id="t-signals"></table><p class="cap">Top signals per dataset. ρ: Spearman correlation with measured SOH inside each cell (median). Noise: wiggle around an 11-cycle trend ÷ the trend's range. Drift: shift of the Toyota test2 batch vs training, in standard deviations.</p></div>
+  <h3>Most error is slow and systematic, not jitter</h3>
+  <div class="card tablewrap"><table id="t-error"></table><p class="cap">Share of each model's SOH error that is fast cycle-to-cycle movement (what smoothing can remove).</p></div>
+  <h3>More cells of the same chemistry help, the iTransformer most</h3>
+  <div class="card"><img src="figures/learning_curve.png" alt="Toyota SOH error vs number of training cells for three models"><p class="cap">Toyota, SOH error with 10, 20 and 41 training cells (3 seeds). Under the batch shift (test2) more cells of the same batches do not help LightGBM or LSTM.</p></div>
+  <div class="callout"><b>Reading:</b> on NASA and CALCE the signals are almost perfect health indicators inside each cell (ρ ≈ 0.97–0.99), yet errors are 3–5 % SOH, so the signal-to-health relationship differs between cells. On Toyota, test2 is a different batch whose signals shift by 1.4–2.9 standard deviations. Both point to offsets, and to a fix in the inputs.</div>
+</section>
+
+<section>
+  <div class="step">3 · Fix 1</div>
+  <h2>Cell-relative features: measure each signal against the battery's own start</h2>
+  <p>SOH is already normalised by each battery's own initial capacity, so the inputs should be normalised by each battery's own initial state: every signal minus the median of its first 10 valid values, computed causally. One feature change, every model retrained with the same recipe (324 runs).</p>
+  <div class="card"><img src="figures/relative_features.png" alt="Error with absolute vs relative features for three models"></div>
+  <div class="card tablewrap"><table id="t-rel"></table><p class="cap">iTransformer, mean over test cells and seeds 0–2, absolute → relative features (raw outputs).</p></div>
+</section>
+
+<section>
+  <div class="step">4 · Fix 2</div>
+  <h2>V2 smoothing: one consistent story from three models</h2>
+  <ul>
+    <li><b>SOH now:</b> a causal moving average of the model's per-cycle estimate (strength chosen on validation cells).</li>
+    <li><b>Forecast:</b> starts from that estimate, and returns to the forecast model's own curve at long horizons.</li>
+    <li><b>RUL:</b> the RUL model's predicted end-of-life cycle, smoothed; zero once the estimate is below 80 %.</li>
+    <li><b>Ranges:</b> re-calibrated (conformal) on validation cells, so the 90 % ranges stay honest.</li>
+  </ul>
+  <div class="card tablewrap"><table id="t-v2"></table><p class="cap">iTransformer with relative features, raw → V2, mean over test cells and seeds 0–2. "Real step" is the measured one-cycle change of SOH.</p></div>
+</section>
+
+<section>
+  <div class="step">5 · Result</div>
+  <h2>Live model vs Phase 4 on the held-out demo cells</h2>
+  <div class="card"><img src="figures/live_vs_phase4.png" alt="Live model vs Phase 4 on the held-out demo cells"></div>
+  <div class="card tablewrap"><table id="t-dep"></table><p class="cap">The deployable models (seed 0) on the cells held out of their training. Green: Phase 4 better than live; red: worse.</p></div>
+</section>
+
+<section>
+  <div class="step">6 · How the version was chosen</div>
+  <h2>Pre-registered rules, applied as written</h2>
+  <div class="card tablewrap"><table id="t-sel"></table><p class="cap">Mean rank over 12 conditions (SOH, forecast, RUL × NASA, CALCE, Toyota test1, test2). V2 candidates were eligible only if they passed four strict conditions; none did.</p></div>
+  <div class="callout bad"><b>Honest note.</b> The rule fixed before the runs ranked <b>LightGBM with relative features</b> first (most accurate on batteries like the training ones) and did not adopt V2 (it misses strict thresholds on RUL jitter and on a tiny leftover gap that is the forecast's own predicted fade). This preview deploys <b>iTransformer + relative features + V2</b> by choice: it is the most robust to a new battery batch (best forecast and RUL on Toyota test2 of all candidates) and its outputs are consistent and steady. Both facts are reported; the criteria were not changed after seeing the results.</div>
+</section>
+
+<section>
+  <div class="step">7 · Limits</div>
+  <h2>What this does not show</h2>
+  <ul>
+    <li>Four cells each for NASA and CALCE: their numbers are weak evidence. Toyota (124 cells) is where statistics hold.</li>
+    <li>"Field" means public lab datasets restricted to BMS-measurable signals, not EV-fleet telemetry.</li>
+    <li>Smoothing lags at the end-of-life knee; a model that predicts the whole trajectory jointly would be the principled next step.</li>
+    <li>Per-cell results vary: on some Toyota cells Phase 4's RUL is worse than the live model's (see Trajectories).</li>
+  </ul>
+</section>
+</div>
+<script type="module">
+const $ = (id) => document.getElementById(id);
+const D = await (await fetch("data/showcase.json")).json();
+const fmt = (v, d = 2) => (v === null || v === undefined ? "–" : Number(v).toFixed(d));
+const DS = { nasa: "NASA", calce: "CALCE", toyota: "Toyota" };
+const where = (r) => (r.dataset === "toyota" ? `Toyota ${r.split}` : DS[r.dataset]);
+function table(id, head, rows) {
+  $(id).innerHTML = `<thead><tr>${head.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => (typeof c === "object" && c ? `<td class="${c.cls || ""}">${c.v}</td>` : `<td>${c}</td>`)).join("")}</tr>`).join("")}</tbody>`;
+}
+const cmp = (a, b, d = 2, lowerBetter = true) => ({ v: `${fmt(a, d)} → ${fmt(b, d)}`, cls: b === null || a === null ? "" : (lowerBetter ? b < a : b > a) ? "good" : b > a * 1.0001 ? "bad" : "" });
+
+// tiles from the deployed comparison
+const dep = D.deployed, byKey = (ds, sp) => dep.find((r) => r.dataset === ds && r.split === sp);
+const t2 = byKey("toyota", "test2"), na = byKey("nasa", "test"), ca = byKey("calce", "test");
+const jumpRatio = Math.min(...dep.map((r) => r.gap_live / r.gap_p4_v2));
+$("tiles").innerHTML = [
+  [`${fmt(na.rmse_a_live)} → ${fmt(na.rmse_a_p4_v2)}`, "NASA SOH error, % SOH (held-out cell)"],
+  [`${fmt(ca.rmse_a_live)} → ${fmt(ca.rmse_a_p4_v2)}`, "CALCE SOH error, % SOH"],
+  [`${fmt(t2.rmse_f_live)} → ${fmt(t2.rmse_f_p4_v2)}`, "Toyota new-batch forecast error (h50)"],
+  [`${Math.floor(jumpRatio)}×+`, "smaller jump between estimate and forecast"],
+].map(([n, l]) => `<div class="card tile"><div class="n">${n}</div><div class="l">${l}</div></div>`).join("");
+
+// signals: top 4 by |rho| per dataset
+const sig = [];
+for (const ds of ["nasa", "calce", "toyota"]) {
+  D.signals.filter((r) => r.protocol === ds).sort((a, b) => Math.abs(b.rho_median) - Math.abs(a.rho_median)).slice(0, 4)
+    .forEach((r) => sig.push([DS[ds], r.signal, fmt(r.rho_median), fmt(r.noise_to_trend), ds === "toyota" ? fmt(r.drift_test2_smd, 1) : "–"]));
+}
+table("t-signals", ["Data", "Signal", "ρ with SOH", "Noise", "Test2 drift (SD)"], sig);
+const NM0 = { itransformer: "iTransformer", lgbm: "LightGBM", lstm: "LSTM" };
+table("t-error", ["Model", "NASA", "CALCE", "Toyota test1", "Toyota test2"], ["itransformer", "lstm", "lgbm"].map((m) => [NM0[m],
+  ...[["nasa", "test"], ["calce", "test"], ["toyota", "test1"], ["toyota", "test2"]].map(([d, s]) => {
+    const r = D.error_structure.find((x) => x.model === m && x.dataset === d && x.split === s);
+    return r ? `${Math.round(r.fast_share * 100)} %` : "–";
+  })]));
+const V = D.variants, conds = [["nasa", "test"], ["calce", "test"], ["toyota", "test1"], ["toyota", "test2"]];
+const vrow = (feats, m, d, s) => V.find((r) => r.features === feats && r.model === m && r.dataset === d && r.split === s);
+table("t-rel", ["Data", "SOH now RMSE", "Forecast h50 RMSE", "RUL MAE", "Forecast h50 coverage"], conds.map(([d, s]) => {
+  const a = vrow("abs", "itransformer", d, s), b = vrow("rel", "itransformer", d, s);
+  return [where({ dataset: d, split: s }), cmp(a.rmse_a_raw, b.rmse_a_raw), cmp(a.rmse_f_raw, b.rmse_f_raw), cmp(a.mae_r_raw, b.mae_r_raw, 1), `${fmt(a.cov_f_raw)} → ${fmt(b.cov_f_raw)}`];
+}));
+table("t-v2", ["Data", "SOH now RMSE", "Forecast h50 RMSE", "RUL MAE", "Jump est.→forecast", "Real step", "SOH jitter", "RUL jitter", "SOH coverage"], conds.map(([d, s]) => {
+  const r = vrow("rel", "itransformer", d, s);
+  return [where({ dataset: d, split: s }), cmp(r.rmse_a_raw, r.rmse_a_coh), cmp(r.rmse_f_raw, r.rmse_f_coh), cmp(r.mae_r_raw, r.mae_r_coh, 1),
+    cmp(r.gap_raw, r.gap_coh, 3), fmt(r.real_step, 3), cmp(r.jit_a_raw, r.jit_a_coh, 2), cmp(r.jit_r_raw, r.jit_r_coh, 1), `${fmt(r.cov_a_raw)} → ${fmt(r.cov_a_coh)}`];
+}));
+table("t-dep", ["Data", "SOH now RMSE", "Forecast h50 RMSE", "RUL MAE", "Jump est.→forecast", "RUL jitter"], dep.map((r) => [where(r),
+  cmp(r.rmse_a_live, r.rmse_a_p4_v2), cmp(r.rmse_f_live, r.rmse_f_p4_v2), cmp(r.mae_r_live, r.mae_r_p4_v2, 1), cmp(r.gap_live, r.gap_p4_v2, 3), cmp(r.jit_r_live, r.jit_r_p4_v2, 1)]));
+const NM = { itransformer: "iTransformer", lgbm: "LightGBM", lstm: "LSTM" };
+table("t-sel", ["Candidate", "Features", "Outputs", "Eligible", "Mean rank"], D.selection.map((r) => [NM[r.model], r.features === "rel" ? "relative" : "absolute", r.output,
+  r.eligible ? "yes" : "no", r.mean_rank === null ? "–" : fmt(r.mean_rank)]));
+</script>
+</body>
+</html>

@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phase 4 Trajectories</title>
+<meta name="description" content="Every cycle of every held-out battery: live model vs Phase 4 SOH and RUL.">
+<style>
+:root { color-scheme: light; --page: #f9f9f7; --card: #fff; --ink: #0b0b0b; --ink-2: #52514e; --muted: #898781;
+  --grid: #e1e0d9; --axis: #c3c2b7; --border: rgba(11,11,11,.10); --s1: #2a78d6; --s2: #eb6834; --s1b: #86b6ef; --ref: #52514e; --crit: #d03b3b; --good: #006300; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { color-scheme: dark; --page: #0d0d0d; --card: #1a1a19; --ink: #f0efec; --ink-2: #c3c2b7;
+  --grid: #2c2c2a; --axis: #383835; --border: rgba(255,255,255,.10); --s1: #3987e5; --s2: #d95926; --s1b: #1c5cab; --ref: #c3c2b7; --good: #0ca30c; } }
+:root[data-theme="dark"] { color-scheme: dark; --page: #0d0d0d; --card: #1a1a19; --ink: #f0efec; --ink-2: #c3c2b7;
+  --grid: #2c2c2a; --axis: #383835; --border: rgba(255,255,255,.10); --s1: #3987e5; --s2: #d95926; --s1b: #1c5cab; --ref: #c3c2b7; --good: #0ca30c; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+.wrap { max-width: 1120px; margin: 0 auto; padding: 20px 16px 48px; }
+nav { display: flex; gap: 16px; flex-wrap: wrap; font-size: 14px; margin-bottom: 8px; }
+nav a { color: var(--s1); } nav b { color: var(--ink); }
+h1 { font-size: 24px; margin: 0 0 4px; } h2 { font-size: 16px; margin: 0 0 4px; }
+p { margin: 0; color: var(--ink-2); max-width: 820px; }
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; min-width: 0; }
+.ctl { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; margin: 16px 0; }
+select { font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--axis); border-radius: 8px; padding: 6px 8px; }
+label.chk { font-size: 14px; color: var(--ink-2); display: inline-flex; gap: 6px; align-items: center; }
+.grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: var(--ink-2); margin: 6px 0; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 18px; height: 3px; border-radius: 2px; display: inline-block; }
+.chart { position: relative; } .chart svg { display: block; width: 100%; height: auto; }
+.tip { position: absolute; pointer-events: none; background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 6px 9px;
+  font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.12); white-space: nowrap; display: none; }
+.tablewrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; } th { color: var(--ink-2); font-weight: 600; }
+td.best { color: var(--good); font-weight: 700; }
+.note { font-size: 13px; color: var(--muted); margin-top: 8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <nav><a href="index.html">Dashboard</a><a href="showcase.html">Results</a><b>Trajectories</b><a href="https://github.com/anuragjha6557/battery-rul-transformers/tree/phase-4-coherence" target="_blank" rel="noopener">GitHub (phase-4 branch)</a></nav>
+  <h1>Every cycle of every test battery</h1>
+  <p>Each held-out battery, predicted at every cycle of its life from the battery-management signals up to that cycle. Compare the <b>live model</b> with <b>Phase 4</b> (relative features + V2 smoothing) against the lab-measured truth. The batteries were never used for training.</p>
+  <div class="ctl">
+    <label for="cell">Battery</label><select id="cell"></select>
+    <label class="chk"><input type="checkbox" id="showraw"> also show Phase 4 before smoothing</label>
+  </div>
+  <div class="grid">
+    <div class="card"><h2>State of health estimate</h2><div class="legend" id="lg1"></div><div class="chart" id="c1"></div></div>
+    <div class="card"><h2>Remaining useful life</h2><div class="legend" id="lg2"></div><div class="chart" id="c2"></div>
+      <p class="note">True RUL = cycles until the battery's measured health first stays below 80 %. After end of life it is undefined (no line).</p></div>
+    <div class="card"><h2>This battery in numbers</h2><div class="tablewrap"><table id="tbl"></table></div>
+      <p class="note">Error against the lab-measured health and the true RUL over every cycle. Jitter = how much the prediction moves from one cycle to the next beyond the real change (lower is steadier). Best value per row in green.</p></div>
+  </div>
+</div>
+<script type="module">
+const $ = (id) => document.getElementById(id);
+const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const NS = "http://www.w3.org/2000/svg";
+const el = (t, a, p) => { const e = document.createElementNS(NS, t); for (const k in a) e.setAttribute(k, a[k]); if (p) p.appendChild(e); return e; };
+const PROTO = { nasa: "NASA", calce: "CALCE", toyota: "Toyota" };
+let CELLS = [], DATA = null;
+
+function nice(lo, hi, n) {
+  const span = hi - lo || 1, s0 = span / n, mag = 10 ** Math.floor(Math.log10(s0));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => span / s <= n) || 10 * mag;
+  const out = []; for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) out.push(+v.toFixed(10)); return out;
+}
+
+function chart(box, cyc, lines, opts) {
+  box.innerHTML = "";
+  const W = Math.max(320, box.clientWidth || 800), H = Math.round(Math.min(380, Math.max(240, W * 0.42))), m = { l: 56, r: 14, t: 10, b: 36 };
+  const vals = lines.flatMap((l) => l.y.filter((v) => v !== null && Number.isFinite(v)));
+  let y0 = Math.min(...vals, opts.ref ?? Infinity), y1 = Math.max(...vals, opts.ref ?? -Infinity);
+  const pad = (y1 - y0) * 0.05 || 1; y0 -= pad; y1 += pad; if (opts.floor0) y0 = Math.max(y0, 0);
+  const x0 = Math.min(...cyc), x1 = Math.max(...cyc);
+  const X = (v) => m.l + (v - x0) / (x1 - x0 || 1) * (W - m.l - m.r), Y = (v) => m.t + (1 - (v - y0) / (y1 - y0)) * (H - m.t - m.b);
+  const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": opts.label }, box);
+  for (const t of nice(y0, y1, 6)) {
+    el("line", { x1: m.l, x2: W - m.r, y1: Y(t), y2: Y(t), stroke: css("--grid") }, svg);
+    el("text", { x: m.l - 8, y: Y(t) + 4, "text-anchor": "end", "font-size": 11, fill: css("--muted") }, svg).textContent = opts.fmt(t);
+  }
+  for (const t of nice(x0, x1, 8)) el("text", { x: X(t), y: H - m.b + 16, "text-anchor": "middle", "font-size": 11, fill: css("--muted") }, svg).textContent = t;
+  el("text", { x: (m.l + W - m.r) / 2, y: H - 4, "text-anchor": "middle", "font-size": 12, fill: css("--ink-2") }, svg).textContent = "Charge cycle";
+  if (opts.ref != null) {
+    el("line", { x1: m.l, x2: W - m.r, y1: Y(opts.ref), y2: Y(opts.ref), stroke: css("--crit"), "stroke-width": 1.5, "stroke-dasharray": "6 4" }, svg);
+    el("text", { x: m.l + 4, y: Y(opts.ref) - 5, "font-size": 11, fill: css("--ink-2") }, svg).textContent = "End of life (80 %)";
+  }
+  const clip = el("clipPath", { id: `cp${opts.id}` }, el("defs", {}, svg));
+  el("rect", { x: m.l, y: m.t, width: W - m.l - m.r, height: H - m.t - m.b }, clip);
+  const g = el("g", { "clip-path": `url(#cp${opts.id})` }, svg);
+  for (const l of lines) {
+    let d = "", pen = false;
+    cyc.forEach((c, i) => {
+      const v = l.y[i];
+      if (v === null || !Number.isFinite(v)) { pen = false; return; }
+      d += (pen ? "L" : "M") + X(c).toFixed(1) + "," + Y(v).toFixed(1); pen = true;
+    });
+    el("path", { d, fill: "none", stroke: l.color, "stroke-width": l.w, opacity: l.op ?? 1 }, g);
+  }
+  // hover
+  const tip = document.createElement("div"); tip.className = "tip"; box.appendChild(tip);
+  const vline = el("line", { y1: m.t, y2: H - m.b, stroke: css("--muted"), opacity: 0 }, svg);
+  const hit = el("rect", { x: m.l, y: m.t, width: W - m.l - m.r, height: H - m.t - m.b, fill: "transparent" }, svg);
+  hit.addEventListener("pointermove", (ev) => {
+    const r = svg.getBoundingClientRect(), px = (ev.clientX - r.left) * (W / r.width);
+    const c = x0 + (px - m.l) / (W - m.l - m.r) * (x1 - x0);
+    let i = 0; for (let k = 1; k < cyc.length; k++) if (Math.abs(cyc[k] - c) < Math.abs(cyc[i] - c)) i = k;
+    vline.setAttribute("x1", X(cyc[i])); vline.setAttribute("x2", X(cyc[i])); vline.setAttribute("opacity", 0.6);
+    tip.innerHTML = `Cycle <b>${cyc[i]}</b><br>` + lines.map((l) => `<span style="color:${l.color}">●</span> ${l.name}: <b>${l.y[i] === null ? "–" : opts.fmt(l.y[i], true)}</b>`).join("<br>");
+    tip.style.display = "block";
+    const bx = ev.clientX - box.getBoundingClientRect().left;
+    tip.style.left = Math.min(bx + 14, box.clientWidth - tip.offsetWidth - 4) + "px"; tip.style.top = "8px";
+  });
+  hit.addEventListener("pointerleave", () => { tip.style.display = "none"; vline.setAttribute("opacity", 0); });
+}
+
+function legend(id, items) {
+  $(id).innerHTML = items.map(([n, c]) => `<span><i class="sw" style="background:${c}"></i>${n}</span>`).join("");
+}
+
+function render() {
+  const s = DATA.series, raw = $("showraw").checked;
+  const L1 = [
+    { name: "Lab-measured", y: s.measured.map((v) => (v === null ? null : v * 100)), color: css("--ref"), w: 1.2, op: 0.9 },
+    { name: "Live model", y: s.live_soh.map((v) => v * 100), color: css("--s2"), w: 1.2, op: 0.85 },
+    ...(raw ? [{ name: "Phase 4 before smoothing", y: s.p4_soh.map((v) => v * 100), color: css("--s1b"), w: 1.2 }] : []),
+    { name: "Phase 4", y: s.p4_v2_soh.map((v) => v * 100), color: css("--s1"), w: 2.2 },
+  ];
+  const L2 = [
+    { name: "True RUL", y: s.true_rul, color: css("--ref"), w: 1.6 },
+    { name: "Live model", y: s.live_rul, color: css("--s2"), w: 1.2, op: 0.85 },
+    ...(raw ? [{ name: "Phase 4 before smoothing", y: s.p4_rul, color: css("--s1b"), w: 1.2 }] : []),
+    { name: "Phase 4", y: s.p4_v2_rul, color: css("--s1"), w: 2.2 },
+  ];
+  legend("lg1", L1.map((l) => [l.name, l.color])); legend("lg2", L2.map((l) => [l.name, l.color]));
+  chart($("c1"), s.cycle, L1, { id: 1, ref: 80, label: "SOH over cycles", fmt: (v, t) => (t ? v.toFixed(1) + " %" : Math.round(v) + "%") });
+  chart($("c2"), s.cycle, L2, { id: 2, floor0: true, label: "RUL over cycles", fmt: (v, t) => (t ? v.toFixed(0) + " cycles" : String(Math.round(v))) });
+  const m = DATA.metrics, rows = [["SOH error (RMSE, % SOH)", m.soh_rmse], ["SOH jitter (% SOH per cycle)", m.soh_jitter], ["RUL error (MAE, cycles)", m.rul_mae], ["RUL jitter (cycles per cycle)", m.rul_jitter]];
+  $("tbl").innerHTML = "<thead><tr><th></th><th>Live model</th><th>Phase 4 before smoothing</th><th>Phase 4</th></tr></thead><tbody>" +
+    rows.map(([n, v]) => {
+      const vals = [v.live, v.p4_raw, v.p4_v2], best = Math.min(...vals.filter((x) => x !== null));
+      return `<tr><td>${n}</td>` + vals.map((x) => `<td class="${x === best ? "best" : ""}">${x === null ? "–" : x.toFixed(2)}</td>`).join("") + "</tr>";
+    }).join("") + "</tbody>";
+}
+
+async function load() {
+  const name = CELLS[$("cell").value].name;
+  DATA = await (await fetch(`data/traj/${name}.json`)).json();
+  history.replaceState(null, "", `?cell=${name}`);
+  render();
+}
+
+CELLS = await (await fetch("data/cells.json")).json();
+$("cell").innerHTML = CELLS.map((c, i) => `<option value="${i}">${PROTO[c.protocol]} · ${c.cell} (${c.n_cycles} cycles)</option>`).join("");
+const want = new URLSearchParams(location.search).get("cell");
+const i0 = CELLS.findIndex((c) => c.name === want);
+$("cell").value = i0 >= 0 ? i0 : CELLS.findIndex((c) => c.name === "calce_CS2_38");
+$("cell").onchange = load; $("showraw").onchange = render;
+let rz; window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => DATA && render(), 150); });
+await load();
+</script>
+</body>
+</html>

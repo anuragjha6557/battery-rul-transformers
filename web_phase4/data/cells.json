@@ -1,0 +1,242 @@
+[
+ {
+  "name": "nasa_B0018",
+  "protocol": "nasa",
+  "cell": "B0018",
+  "label": "NASA B0018 (held out from the field model)",
+  "eol_cycle": 78.0,
+  "n_cycles": 132,
+  "metrics": {
+   "soh_rmse": {
+    "live": 5.645,
+    "p4_raw": 5.209,
+    "p4_v2": 4.47
+   },
+   "soh_jitter": {
+    "live": 3.004,
+    "p4_raw": 2.882,
+    "p4_v2": 1.005
+   },
+   "rul_mae": {
+    "live": 34.566,
+    "p4_raw": 26.737,
+    "p4_v2": 27.182
+   },
+   "rul_jitter": {
+    "live": 4.705,
+    "p4_raw": 4.243,
+    "p4_v2": 1.163
+   }
+  }
+ },
+ {
+  "name": "calce_CS2_38",
+  "protocol": "calce",
+  "cell": "CS2_38",
+  "label": "CALCE CS2_38 (held out from the field model)",
+  "eol_cycle": 607.0,
+  "n_cycles": 1025,
+  "metrics": {
+   "soh_rmse": {
+    "live": 3.524,
+    "p4_raw": 3.654,
+    "p4_v2": 2.983
+   },
+   "soh_jitter": {
+    "live": 1.672,
+    "p4_raw": 1.605,
+    "p4_v2": 1.003
+   },
+   "rul_mae": {
+    "live": 59.77,
+    "p4_raw": 45.058,
+    "p4_v2": 45.59
+   },
+   "rul_jitter": {
+    "live": 11.767,
+    "p4_raw": 7.42,
+    "p4_v2": 0.873
+   }
+  }
+ },
+ {
+  "name": "toyota_b2c1",
+  "protocol": "toyota",
+  "cell": "b2c1",
+  "label": "Toyota/MIT b2c1 (official test1 split, held out)",
+  "eol_cycle": 148.0,
+  "n_cycles": 170,
+  "metrics": {
+   "soh_rmse": {
+    "live": 5.808,
+    "p4_raw": 5.423,
+    "p4_v2": 5.82
+   },
+   "soh_jitter": {
+    "live": 0.531,
+    "p4_raw": 0.448,
+    "p4_v2": 0.101
+   },
+   "rul_mae": {
+    "live": 107.246,
+    "p4_raw": 190.088,
+    "p4_v2": 203.235
+   },
+   "rul_jitter": {
+    "live": 14.415,
+    "p4_raw": 33.969,
+    "p4_v2": 3.112
+   }
+  }
+ },
+ {
+  "name": "toyota_b2c10",
+  "protocol": "toyota",
+  "cell": "b2c10",
+  "label": "Toyota/MIT b2c10 (official test1 split, held out)",
+  "eol_cycle": 561.0,
+  "n_cycles": 596,
+  "metrics": {
+   "soh_rmse": {
+    "live": 1.306,
+    "p4_raw": 1.398,
+    "p4_v2": 1.191
+   },
+   "soh_jitter": {
+    "live": 0.41,
+    "p4_raw": 0.443,
+    "p4_v2": 0.117
+   },
+   "rul_mae": {
+    "live": 68.309,
+    "p4_raw": 37.371,
+    "p4_v2": 29.84
+   },
+   "rul_jitter": {
+    "live": 10.653,
+    "p4_raw": 19.272,
+    "p4_v2": 2.201
+   }
+  }
+ },
+ {
+  "name": "toyota_b1c2",
+  "protocol": "toyota",
+  "cell": "b1c2",
+  "label": "Toyota/MIT b1c2 (official test1 split, held out)",
+  "eol_cycle": 2237.0,
+  "n_cycles": 2235,
+  "metrics": {
+   "soh_rmse": {
+    "live": 1.245,
+    "p4_raw": 1.3,
+    "p4_v2": 1.112
+   },
+   "soh_jitter": {
+    "live": 0.663,
+    "p4_raw": 0.731,
+    "p4_v2": 0.127
+   },
+   "rul_mae": {
+    "live": 171.271,
+    "p4_raw": 297.741,
+    "p4_v2": 297.705
+   },
+   "rul_jitter": {
+    "live": 47.509,
+    "p4_raw": 66.117,
+    "p4_v2": 6.986
+   }
+  }
+ },
+ {
+  "name": "toyota_b3c28",
+  "protocol": "toyota",
+  "cell": "b3c28",
+  "label": "Toyota/MIT b3c28 (official test2 split, held out)",
+  "eol_cycle": 541.0,
+  "n_cycles": 540,
+  "metrics": {
+   "soh_rmse": {
+    "live": 3.55,
+    "p4_raw": 4.215,
+    "p4_v2": 4.299
+   },
+   "soh_jitter": {
+    "live": 0.186,
+    "p4_raw": 0.155,
+    "p4_v2": 0.038
+   },
+   "rul_mae": {
+    "live": 36.322,
+    "p4_raw": 129.64,
+    "p4_v2": 131.502
+   },
+   "rul_jitter": {
+    "live": 6.512,
+    "p4_raw": 12.379,
+    "p4_v2": 1.606
+   }
+  }
+ },
+ {
+  "name": "toyota_b3c44",
+  "protocol": "toyota",
+  "cell": "b3c44",
+  "label": "Toyota/MIT b3c44 (official test2 split, held out)",
+  "eol_cycle": 940.0,
+  "n_cycles": 939,
+  "metrics": {
+   "soh_rmse": {
+    "live": 1.44,
+    "p4_raw": 1.548,
+    "p4_v2": 1.53
+   },
+   "soh_jitter": {
+    "live": 0.169,
+    "p4_raw": 0.187,
+    "p4_v2": 0.046
+   },
+   "rul_mae": {
+    "live": 59.263,
+    "p4_raw": 72.432,
+    "p4_v2": 67.178
+   },
+   "rul_jitter": {
+    "live": 15.166,
+    "p4_raw": 16.001,
+    "p4_v2": 2.714
+   }
+  }
+ },
+ {
+  "name": "toyota_b3c38",
+  "protocol": "toyota",
+  "cell": "b3c38",
+  "label": "Toyota/MIT b3c38 (official test2 split, held out)",
+  "eol_cycle": 1935.0,
+  "n_cycles": 1934,
+  "metrics": {
+   "soh_rmse": {
+    "live": 2.171,
+    "p4_raw": 2.006,
+    "p4_v2": 1.961
+   },
+   "soh_jitter": {
+    "live": 0.427,
+    "p4_raw": 0.492,
+    "p4_v2": 0.079
+   },
+   "rul_mae": {
+    "live": 575.686,
+    "p4_raw": 463.679,
+    "p4_v2": 468.318
+   },
+   "rul_jitter": {
+    "live": 19.166,
+    "p4_raw": 35.862,
+    "p4_v2": 5.097
+   }
+  }
+ }
+]
