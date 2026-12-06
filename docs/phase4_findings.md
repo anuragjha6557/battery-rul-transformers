@@ -40,3 +40,17 @@ iTransformer, mean over test cells and 5 seeds. Lower is better.
 1. **The limits are data and cross-cell variation, not architecture or noise.** More cells, more batches, and features relative to each cell's own baseline should matter more than a new model.
 2. **Make the outputs coherent cheaply:** SOH smoothing plus the anchored forecast, with a smoothed RUL head instead of RUL-from-forecast. Pre-register this before testing.
 3. **For the batch shift,** prefer shift-robust signals (relaxation voltage after rest) and calibration that is aware of the batch.
+
+## Try it: standalone Phase 4 dashboard (local only)
+This is a separate app (`battery_rul.serve.phase4_app`, page `serve/phase4_dashboard.html`); the live dashboard, API and Space are unchanged. It has the same features as the live dashboard:
+- held-out demo cells and a history slider;
+- CSV upload;
+- the SOH chart against the lab-measured truth, the forecast table and the input signals;
+- JSON/CSV downloads.
+
+It adds a **Deployed (raw) / Phase 4 (coherent)** switch, and every tile shows the other view's value.
+```bash
+git checkout phase-4-coherence
+uv run uvicorn battery_rul.serve.phase4_app:app --port 8766   # models from artifacts/web/field
+# open http://localhost:8766/
+```
