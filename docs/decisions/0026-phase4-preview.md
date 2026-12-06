@@ -44,7 +44,7 @@ The owner asked for the complete dashboards and results, kept separate from the 
 Source: `web_phase4/data/showcase.json` ("deployed"), with the same per-cell definitions as `scripts/field_coherence.py`.
 
 Per cell, every-cycle results are mixed (`web_phase4/data/cells.json`):
-- V2 cuts RUL jitter 3–9× on all 8 cells.
+- V2 cuts RUL jitter 3.7–11× on all 8 cells (vs Phase 4 before smoothing).
 - Phase 4 RUL is worse than the live model on some Toyota cells (b3c28, b1c2, b2c1).
 
 The showcase and trajectories pages show both.
