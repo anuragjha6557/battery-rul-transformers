@@ -93,6 +93,11 @@ Sources: `scripts/field_diagnostics.py` → `field_diag_signals.md`, `field_diag
 - **Toyota:**
   - Relaxation voltage is the cleanest, most consistent signal (ρ = −1.00 in every cell). Window ΔQ is weaker (ρ −0.69, IQR 0.67).
   - Under the test2 batch shift, `fld_relax_dv` (−2.9 SD), `ir_ohm` (−2.7), the charge temperatures (+2.1/+2.7) and `fld_relax_v0` (+1.4) move strongly. `fld_relax_v1` moves least (+0.45).
+- **What LightGBM relies on (A2, SHAP on held-out cells):**
+  - **Toyota:** `fld_relax_v1` carries 45 % (test1) and 39 % (test2) of the attribution, and age features (log age, cycle count) about 24 %.
+  - **NASA/CALCE:** the charge-curve features (Q(V) points, ICA peak, window ΔQ) and resistance.
+
+  This agrees with A1: the model already leans on the most shift-robust Toyota signal.
 - **Error structure.** Fast prediction movement explains 17–23 % of the iTransformer's F-A MSE on NASA, CALCE and Toyota test1, and 3 % on test2 (LSTM ≈ 1 %, LightGBM 1–4 %). The dominant error is slow and systematic, so smoothing alone cannot close the gap.
 - **Learning curve (Toyota, F-A RMSE % SOH, 10 → 20 → 41 cells):**
   - test1: iTransformer 2.25 → 1.63 → 1.10; LightGBM 1.33 → 1.30 → 0.98; LSTM 1.39 → 1.38 → 1.30.
