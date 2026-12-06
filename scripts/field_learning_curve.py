@@ -111,9 +111,13 @@ def main() -> None:
     import mlflow
 
     ap = argparse.ArgumentParser()
-    ap.add_argument("--models", nargs="+", required=True)
+    ap.add_argument("--models", nargs="+", default=[])
+    ap.add_argument("--summarize", action="store_true", help="only write the summary table")
     ap.add_argument("--processed", default="data/processed")
     args = ap.parse_args()
+    if args.summarize:
+        summarize()
+        return
     isolate = any(x in {"lgbm", "elasticnet"} for x in args.models)
 
     raw = load_experiment("field_final_toyota")
@@ -188,6 +192,66 @@ def main() -> None:
                         round(metrics.get(key_m, float("nan")), 3),
                         flush=True,
                     )
+
+
+def summarize() -> None:
+    """Write reports/tables/field_lc.{csv,md}: test1/test2 error vs training cells.
+
+    10 and 20 cells from experiment ``field_lc``; 41 cells = the existing ``field_final`` runs
+    with the same seeds (0-2) and the same runner metric (pooled ``overall``)."""
+    import mlflow
+
+    mlflow.set_tracking_uri(default_tracking_uri())
+    rows = []
+    for exp in (EXPERIMENT, "field_final"):
+        r = mlflow.search_runs(experiment_names=[exp], max_results=10000)
+        r = r[r["tags.unit_key"].notna() & (r["params.dataset"] == "toyota")]
+        r = r[r["params.model"].isin(["lgbm", "lstm", "itransformer"])]
+        r = r[r["params.task"].isin(TASKS) & r["params.seed"].isin([str(s) for s in SEEDS])]
+        for _, x in r.iterrows():
+            n = int(x["params.n_train_cells"]) if exp == EXPERIMENT else 41
+            met = "rmse" if x["params.task"] == "soh" else "rmse_h50"
+            for split in ("test1", "test2"):
+                rows.append(
+                    {
+                        "model": x["params.model"],
+                        "task": x["params.task"],
+                        "n": n,
+                        "seed": int(x["params.seed"]),
+                        "split": split,
+                        "rmse": x.get(f"metrics.{split}/all/overall/{met}"),
+                    }
+                )
+    df = pd.DataFrame(rows)
+    out = Path("reports/tables/field_lc")
+    df.to_csv(out.with_suffix(".csv"), index=False)
+    t = df.groupby(["task", "split", "model", "n"]).rmse.agg(["mean", "std"]).round(3)
+    lines = [
+        "# Toyota field learning curve (ADR-0024 A4)\n",
+        "RMSE % SOH (F-A: soh; F-B: forecast h = 50), runner's pooled overall metric, mean ± sd "
+        "over seeds 0-2 (training-cell subsets drawn per seed). 41 = all official training "
+        "cells (`field_final`).\n",
+    ]
+    for (task, split), g in t.groupby(level=[0, 1]):
+        lines += [
+            f"\n## {task} {split}\n",
+            "| model | 10 cells | 20 cells | 41 cells |",
+            "|---|---|---|---|",
+        ]
+        for model, gm in g.groupby(level=2):
+
+            def cell(n: int, gm: pd.DataFrame = gm, k: tuple = (task, split, model)) -> str:
+                key = (*k, n)
+                return (
+                    f"{gm.loc[key, 'mean']:.2f} ± {gm.loc[key, 'std']:.2f}"
+                    if key in gm.index
+                    else ""
+                )
+
+            cells = [cell(n) for n in (10, 20, 41)]
+            lines.append(f"| {model} | " + " | ".join(cells) + " |")
+    out.with_suffix(".md").write_text("\n".join(lines) + "\n")
+    print("\n".join(lines))
 
 
 if __name__ == "__main__":

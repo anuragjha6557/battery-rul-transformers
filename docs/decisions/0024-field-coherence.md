@@ -1,6 +1,6 @@
 # ADR-0024: Field diagnostics and coherent, smooth field outputs
 
-- **Status:** Proposed, pre-registered (2026-12-05). This file is committed before any Stage B result is computed; the Outcome section is added afterwards.
+- **Status:** Accepted (2026-12-05). Stage B verdict under the pre-registered rule: **not adopted**. The rule was committed (903cf82) before any Stage B result was computed.
 - **Branch:** `phase-4-coherence`. Nothing here changes `main`, the HF Space or the AWS API until the owner decides.
 
 ## Context
@@ -56,5 +56,53 @@ All quantities are per model, dataset, split and cell, from the `field_final` ru
 - **A3:** bias vs variance per cell.
 - **A4 learning curve:** Toyota, 10 / 20 / 41 training cells, F-A and F-B, LightGBM / LSTM / iTransformer, 3 seeds; nested subsets drawn per seed; logged to MLflow experiment `field_lc`.
 
-## Evidence
-To be added after the runs (Outcome).
+## Outcome
+
+### Stage B: coherent outputs, not adopted
+Source: `scripts/field_coherence.py` → `reports/tables/field_coherence.md`. iTransformer, raw → coherent, mean over cells and seeds:
+
+| | NASA | CALCE | Toyota test1 | Toyota test2 |
+|---|---|---|---|---|
+| F-A RMSE (% SOH) | 4.59 → 3.91 | 3.28 → 2.96 | 1.06 → 1.00 | 1.55 → 1.55 |
+| F-B h50 RMSE | 5.82 → 6.53 | 3.96 → 3.35 | 1.26 → 1.32 | 1.90 → 1.83 |
+| RUL MAE (cycles) | 15.1 → 19.5 | 50.6 → 49.2 | 55.8 → 60.2 | 145.9 → 148.5 |
+| gap: estimate vs 1-cycle forecast | 2.83 → 0.31 | 1.75 → 0.15 | 0.67 → 0.05 | 0.93 → 0.04 |
+| real 1-cycle SOH change | 0.55 | 0.33 | 0.05 | 0.02 |
+| SOH jitter | 1.92 → 0.64 | 1.04 → 0.37 | 0.35 → 0.08 | 0.25 → 0.06 |
+| RUL jitter (cycles per cycle) | 3.8 → 1.7 | 8.5 → 1.2 | 14.8 → 1.6 | 14.9 → 2.5 |
+
+**Failed conditions:**
+- **RUL MAE worse:** Toyota test1 +4.4 cycles [CI +2.2, +7.0], test2 +2.7; NASA +29 %.
+- **NASA:** forecast h50 +12 %; RUL coverage 0.86 → 0.81.
+- **Toyota test2:** gap 0.035 vs a real step of 0.021; RUL jitter 2.48 > 2.
+
+All other conditions passed. B1 (smoothing) improves F-A everywhere and cuts jitter 3–4×, with coverage unchanged.
+
+**Why RUL got worse (descriptive).** Where the 80 % crossing of the anchored forecast replaces the RUL head, its error is much higher (Toyota test1: 34 vs 21 cycles; NASA 22 vs 15).
+
+**Follow-up hypothesis (not pre-registered here, so not adopted).** Smoothing only the RUL head's predicted EOL cycle, with no crossing, gives a slightly lower MAE everywhere (NASA 15.0, CALCE 49.9, Toyota 55.3 / 145.5 vs raw 15.1 / 50.6 / 55.8 / 145.9). This needs its own pre-registered test.
+
+**Correction to the review.** With masked targets excluded, the real one-cycle SOH change on Toyota test1 is about 0.05 % (not 0.25 %, which included invalid targets). The raw estimate-forecast gap (0.67 %) is therefore about 13× the real change.
+
+### Stage A: diagnostics
+Sources: `scripts/field_diagnostics.py` → `field_diag_signals.md`, `field_diag_errors.md`; `scripts/field_learning_curve.py` → `field_lc.md`; `scripts/field_shap.py` → `field_diag_shap.md`.
+- **Signals are clean and strongly health-related on NASA and CALCE.**
+  - The window ΔQ/Δt, the 15 Q(V) points and the ICA height have noise-to-trend ≤ 0.05 and within-cell Spearman ρ with SOH ≈ 0.97–0.99 (all cells, same sign).
+  - The 3–5 % SOH errors therefore come from the signal→SOH mapping differing between cells (3 training cells), not from input noise.
+  - Next lever: features expressed relative to each cell's own early cycles.
+- **Toyota:**
+  - Relaxation voltage is the cleanest, most consistent signal (ρ = −1.00 in every cell). Window ΔQ is weaker (ρ −0.69, IQR 0.67).
+  - Under the test2 batch shift, `fld_relax_dv` (−2.9 SD), `ir_ohm` (−2.7), the charge temperatures (+2.1/+2.7) and `fld_relax_v0` (+1.4) move strongly. `fld_relax_v1` moves least (+0.45).
+- **Error structure.** Fast prediction movement explains 17–23 % of the iTransformer's F-A MSE on NASA, CALCE and Toyota test1, and 3 % on test2 (LSTM ≈ 1 %, LightGBM 1–4 %). The dominant error is slow and systematic, so smoothing alone cannot close the gap.
+- **Learning curve (Toyota, F-A RMSE % SOH, 10 → 20 → 41 cells):**
+  - test1: iTransformer 2.25 → 1.63 → 1.10; LightGBM 1.33 → 1.30 → 0.98; LSTM 1.39 → 1.38 → 1.30.
+  - test2: iTransformer 2.09 → 1.87 → 1.59; LightGBM 1.75 → 2.03 → 2.52; LSTM 2.12 → 2.33 → 2.16.
+  - **In-distribution, more cells help, the iTransformer most (it is the most data-hungry).** At 10–20 cells LightGBM is best.
+  - **Under the batch shift, more cells of the training batches do not help LightGBM or LSTM.** Shift robustness needs batch diversity, not volume.
+
+## Consequences
+- The deployed models, the Space and the API are unchanged (branch only).
+- **Next experiments (each to be pre-registered):**
+  1. smoothed RUL head (EOL-cycle EMA) plus B1/B2, without RUL-from-forecast;
+  2. self-referenced field features (relative to each cell's first cycles);
+  3. shift-robust signal subset / batch-aware calibration for test2.
