@@ -90,3 +90,18 @@ def test_require_inner_rejects_test_rows() -> None:
         require_inner(pd.DataFrame({"split": ["test1"], "y": [1.0]}))
     with pytest.raises(ValueError, match="test-split"):
         require_inner(pd.DataFrame({"inner_fold": [0], "split": ["test1"]}))
+
+
+def test_decaying_anchor() -> None:
+    from battery_rul.serve.coherence import anchor_forecast_decay
+
+    hz = [1, 10, 50, 100]
+    f = np.array([[0.90, 0.89, 0.85, 0.80]])
+    s = np.array([0.95])
+    full, _ = anchor_forecast(s, f, hz)
+    a_inf, _ = anchor_forecast_decay(s, f, hz, float("inf"))
+    np.testing.assert_allclose(a_inf, full)
+    a, off = anchor_forecast_decay(s, f, hz, 10.0)
+    np.testing.assert_allclose(a[:, 0], full[:, 0])  # same start
+    assert abs(a[0, -1] - f[0, -1]) < 1e-3  # returns to the head at long horizons
+    assert np.all(np.diff(np.abs(off[0])) <= 0)

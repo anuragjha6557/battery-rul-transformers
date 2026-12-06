@@ -113,21 +113,28 @@ def relativize(df: pd.DataFrame, channels: tuple[str, ...]) -> pd.DataFrame:
     """Replace each signal channel by ``x - baseline`` per cell (ADR-0025); causal.
 
     ``df`` must be sorted by cell and cycle (``_derive`` does that). The baseline at a cell's
-    row ``j`` is the median of the channel's first ``min(j + 1, REL_BASELINE_N)`` rows of that
-    cell (NaNs skipped), so a row never depends on later rows.
+    row ``j`` is the median of the cell's first ``min(c_j, REL_BASELINE_N)`` *valid* values,
+    where ``c_j`` counts the valid values in rows ``<= j``; it is NaN until the first valid
+    value. A row therefore never depends on later rows, and sparse channels (e.g. a resistance
+    logged only every few cycles) get a baseline from their own first measurements.
     """
     cols = [c for c in channels if c not in REL_EXCLUDE]
     if not cols:
         return df
     out = df.copy()
-    g = out.groupby("cell_id", sort=False)
-    pos = g.cumcount()
     for c in cols:
-        base = g[c].transform(lambda s: s.expanding().median())
-        frozen = base.where(pos == REL_BASELINE_N - 1)
-        frozen = frozen.groupby(out["cell_id"], sort=False).transform("max")  # one value per cell
-        base = base.where(pos < REL_BASELINE_N, frozen)
-        out[c] = out[c] - base
+        base = np.full(len(out), np.nan)
+        for idx in out.groupby("cell_id", sort=False).indices.values():
+            x = out[c].to_numpy(dtype=np.float64)[idx]
+            valid = ~np.isnan(x)
+            first = x[valid][:REL_BASELINE_N]
+            if not len(first):
+                continue
+            meds = np.array([np.median(first[: i + 1]) for i in range(len(first))])
+            cnt = np.minimum(np.cumsum(valid), len(first))
+            b = np.where(cnt > 0, meds[np.maximum(cnt - 1, 0)], np.nan)
+            base[idx] = b
+        out[c] = out[c].to_numpy(dtype=np.float64) - base
     return out
 
 

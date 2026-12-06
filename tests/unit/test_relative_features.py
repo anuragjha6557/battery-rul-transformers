@@ -56,3 +56,13 @@ def test_causal_future_perturbation() -> None:
 def test_flags() -> None:
     assert is_relative("field_rel") and is_relative("field_curve_rel")
     assert not is_relative("field") and not is_relative("field_curve")
+
+
+def test_sparse_channel_uses_first_valid_values() -> None:
+    df = _df()
+    df.loc[df.cycle_idx <= 12, "x"] = np.nan  # first valid value at cycle 13
+    out = relativize(df, ("x",))
+    for _, g in df.groupby("cell_id"):
+        o, x = out.loc[g.index, "x"].to_numpy(), g["x"].to_numpy()
+        assert np.isnan(o[:12]).all() and o[12] == 0.0
+        assert o[-1] == np.float64(x[-1] - np.median(x[12:22]))

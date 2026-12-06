@@ -35,6 +35,7 @@ Same data and notation as ADR-0024. Every choice is made on inner-validation pre
 - **New feature sets `field_rel` / `field_curve_rel`.** The same channels as `field` / `field_curve`. Each signal channel except `cycle_count`, `skipped_cv` and `log_rest_s` is replaced by its difference from the cell's own baseline.
   - The baseline at row `j` is the median of the cell's first `min(j + 1, 10)` values (causal), constant after 10 cycles.
   - Applied after the per-cell forward fill and before the training-cell scaler.
+  - **Implementation correction (2026-12-05, before any result):** the baseline is the median of the cell's first `min(c_j, 10)` *valid* values, where `c_j` counts the valid values in rows ≤ `j`. The first implementation counted rows, which left sparse channels (NASA `ir_ohm`, logged every few cycles) all-NaN, and those units failed. Their runs were deleted and rerun.
   - Rationale: SOH is normalised by the cell's own initial capacity, so the inputs are normalised by the cell's own initial state.
 - **Runs:** experiments `field_rel_{nasa,calce,toyota}` (MLflow experiment `field_rel`).
   - Exactly the `field_final` recipes (tuned params, lookbacks, cleaning, folds) for iTransformer, LSTM and LightGBM.

@@ -141,3 +141,21 @@ def require_inner(df: pd.DataFrame) -> pd.DataFrame:
     if "split" in df.columns and not df["split"].isin(["inner"]).all():
         raise ValueError("test-split rows passed where only inner-validation rows are allowed")
     return df
+
+
+TAUS: tuple[float, ...] = (10.0, 25.0, 50.0, 100.0, float("inf"))
+
+
+def anchor_forecast_decay(
+    s_now: np.ndarray, forecast: np.ndarray, horizons: Sequence[int], tau: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """ADR-0025 B2': the anchoring offset decays with the horizon.
+
+    ``A(h) = F(h) + o * exp(-(h - h1) / tau)`` with ADR-0024's offset ``o``; ``tau = inf`` is
+    full anchoring (:func:`anchor_forecast`). Returns (anchored (n, H), offsets (n, H)).
+    """
+    _, off = anchor_forecast(s_now, forecast, horizons)
+    h = np.asarray(horizons, dtype=np.float64)
+    w = np.ones_like(h) if np.isinf(tau) else np.exp(-(h - h[0]) / tau)
+    offs = off * w[None, :]
+    return np.asarray(forecast, dtype=np.float64) + offs, offs

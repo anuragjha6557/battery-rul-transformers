@@ -94,7 +94,9 @@ def smooth_soh(a_in: pd.DataFrame, a_te: pd.DataFrame) -> tuple[float, pd.DataFr
     return al, a_in, a_te
 
 
-def anchor(f: pd.DataFrame, a: pd.DataFrame, keys: list[str]) -> pd.DataFrame:
+def anchor(
+    f: pd.DataFrame, a: pd.DataFrame, keys: list[str], tau: float = float("inf")
+) -> pd.DataFrame:
     """Wide per origin (flat columns ``point_h``, ``A_h``, ...): raw F(h), anchored A(h) and the
     shifted quantiles, joined to the smoothed estimate ``s`` and the raw estimate ``x``."""
     hz = sorted(int(h) for h in f.horizon.unique())
@@ -104,11 +106,11 @@ def anchor(f: pd.DataFrame, a: pd.DataFrame, keys: list[str]) -> pd.DataFrame:
     s = a.set_index(keys)[["s", "point", "y"]].rename(columns={"point": "x", "y": "y0"})
     w = w.join(s, how="inner")
     pt = w[[f"point_{h}" for h in hz]].to_numpy()
-    anch, off = co.anchor_forecast(w["s"].to_numpy(), pt, hz)
+    anch, offs = co.anchor_forecast_decay(w["s"].to_numpy(), pt, hz, tau)
     for j, h in enumerate(hz):
         w[f"A_{h}"] = anch[:, j]
-        w[f"lo_a_{h}"] = w[f"lo_{h}"] + off[:, 0]
-        w[f"hi_a_{h}"] = w[f"hi_{h}"] + off[:, 0]
+        w[f"lo_a_{h}"] = w[f"lo_{h}"] + offs[:, j]
+        w[f"hi_a_{h}"] = w[f"hi_{h}"] + offs[:, j]
     w.attrs["hz"] = hz
     return w
 
@@ -133,11 +135,32 @@ def calib_forecast(w_in: pd.DataFrame, w_te: pd.DataFrame) -> None:
             w[f"lo_c_{h}"], w[f"hi_c_{h}"] = w[f"lo_a_{h}"] - c_coh, w[f"hi_a_{h}"] + c_coh
 
 
-def coherent_rul(r: pd.DataFrame, w: pd.DataFrame, keys: list[str]) -> pd.DataFrame:
+def choose_tau(f_in: pd.DataFrame, a_in: pd.DataFrame, keys: list[str]) -> float:
+    """ADR-0025 B2': decay constant by inner-validation RMSE over all horizons."""
+    co.require_inner(f_in)
+
+    def score(tau: float) -> float:
+        w = anchor(f_in, a_in, keys, tau)
+        errs = [
+            ((w[f"A_{h}"] - w[f"y_{h}"]) ** 2).dropna().mean()
+            for h in w.attrs["hz"]
+            if f"y_{h}" in w
+        ]
+        return float(np.sqrt(np.nanmean(errs)))
+
+    scores = {t: score(t) for t in co.TAUS}
+    return min(co.TAUS, key=lambda t: (scores[t], -t))
+
+
+def coherent_rul(
+    r: pd.DataFrame, w: pd.DataFrame, keys: list[str], crossing: bool = True
+) -> pd.DataFrame:
     hz = w.attrs["hz"]
     acols = [f"A_{h}" for h in hz]
     j = r.set_index(keys).join(w[["s", *acols]], how="left")
     have = j["s"].notna() & j[acols].notna().all(axis=1)
+    if not crossing:  # ADR-0025 B3': the RUL head itself (smoothed later), no crossing
+        have = have & False
     r0 = j["point"].to_numpy(dtype=float).copy()
     if have.any():
         rr, _ = co.rul_from_forecast(
@@ -152,7 +175,9 @@ def coherent_rul(r: pd.DataFrame, w: pd.DataFrame, keys: list[str]) -> pd.DataFr
     return j.reset_index()
 
 
-def smooth_rul(r_in: pd.DataFrame, r_te: pd.DataFrame) -> tuple[float, pd.DataFrame, pd.DataFrame]:
+def smooth_rul(
+    r_in: pd.DataFrame, r_te: pd.DataFrame, zero_below: bool = False
+) -> tuple[float, pd.DataFrame, pd.DataFrame]:
     co.require_inner(r_in)
 
     def apply(d: pd.DataFrame, al: float, grp: list[str]) -> pd.Series:
@@ -167,6 +192,8 @@ def smooth_rul(r_in: pd.DataFrame, r_te: pd.DataFrame) -> tuple[float, pd.DataFr
     )
     for d, grp in ((r_in, ["cell_id", "inner_fold"]), (r_te, ["cell_id", "split"])):
         d["R"] = apply(d, al, grp)
+        if zero_below:  # ADR-0025 B3': past end of life by the smoothed estimate
+            d.loc[d["s"] < co.THETA, "R"] = 0.0
         d["lo_s"], d["hi_s"] = d.lo + (d.R - d.point), d.hi + (d.R - d.point)
     c_raw, c_coh = _cqr(r_in, "lo", "hi"), _cqr(r_in, "lo_s", "hi_s")
     for d in (r_in, r_te):
@@ -228,7 +255,7 @@ def per_cell(a: pd.DataFrame, w: pd.DataFrame, r: pd.DataFrame, meta: dict) -> l
     return rows
 
 
-def run_group(runs: pd.DataFrame, meta: dict) -> list[dict]:
+def run_group(runs: pd.DataFrame, meta: dict, variant: str = "v1") -> list[dict]:
     ids = {t: runs[runs["params.task"] == t].run_id.iloc[0] for t in ("soh", "forecast", "rul")}
     te = {t: _art(i, "predictions.parquet") for t, i in ids.items()}
     inn = {t: _art(i, "inner_val_predictions.parquet") for t, i in ids.items()}
@@ -242,12 +269,14 @@ def run_group(runs: pd.DataFrame, meta: dict) -> list[dict]:
         return []
     al_a, a_in, a_te = smooth_soh(a_in, a_te)
     kin, kte = ["cell_id", "inner_fold", "origin_cycle"], KEY
-    w_in, w_te = anchor(f_in, a_in, kin), anchor(f_te, a_te, kte)
+    v2 = variant == "v2"
+    tau = choose_tau(f_in, a_in, kin) if v2 else float("inf")
+    w_in, w_te = anchor(f_in, a_in, kin, tau), anchor(f_te, a_te, kte, tau)
     calib_forecast(w_in, w_te)
-    r_in = coherent_rul(r_in, w_in, kin)
-    r_te = coherent_rul(r_te, w_te, kte)
-    al_r, r_in, r_te = smooth_rul(r_in, r_te)
-    return per_cell(a_te, w_te, r_te, {**meta, "alpha_soh": al_a, "alpha_eol": al_r})
+    r_in = coherent_rul(r_in, w_in, kin, crossing=not v2)
+    r_te = coherent_rul(r_te, w_te, kte, crossing=not v2)
+    al_r, r_in, r_te = smooth_rul(r_in, r_te, zero_below=v2)
+    return per_cell(a_te, w_te, r_te, {**meta, "alpha_soh": al_a, "alpha_eol": al_r, "tau": tau})
 
 
 def summarize(df: pd.DataFrame) -> str:
@@ -296,10 +325,10 @@ def paired_ci(g: pd.DataFrame, k: str) -> tuple[float, float, float]:
     return ci.estimate, ci.lo, ci.hi
 
 
-def verdict(df: pd.DataFrame) -> str:
-    it = df[df.model == "itransformer"]
+def verdict(df: pd.DataFrame, model: str = "itransformer") -> str:
+    it = df[df.model == model]
     out = [
-        "\n# ADR-0024 adoption rule (iTransformer)\n",
+        f"\n# ADR-0024 adoption rule ({model})\n",
         "| condition | split | result | pass |",
         "|---|---|---|---|",
     ]
@@ -360,22 +389,35 @@ def verdict(df: pd.DataFrame) -> str:
 
 
 def main() -> None:
+    import argparse
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--variant", choices=["v1", "v2"], default="v1")
+    ap.add_argument("--experiment", default="field_final")
+    ap.add_argument("--models", nargs="*", default=list(MODELS))
+    ap.add_argument("--seeds", nargs="*", type=int, default=None)
+    ap.add_argument("--out", default=str(OUT))
+    args = ap.parse_args()
+    out = Path(args.out)
     mlflow.set_tracking_uri(
         os.environ.get("MLFLOW_TRACKING_URI", f"sqlite:///{Path.cwd() / 'mlflow.db'}")
     )
-    R = mlflow.search_runs(experiment_names=["field_final"], max_results=10000)
-    R = R[R["tags.unit_key"].notna() & R["params.model"].isin(MODELS)]
+    R = mlflow.search_runs(experiment_names=[args.experiment], max_results=10000)
+    R = R[R["tags.unit_key"].notna() & R["params.model"].isin(args.models)]
+    if args.seeds is not None:
+        R = R[R["params.seed"].astype(int).isin(args.seeds)]
     rows = []
     for (model, ds, fold, seed), g in R.groupby(
         ["params.model", "params.dataset", "params.fold", "params.seed"]
     ):
         if set(g["params.task"]) < {"soh", "forecast", "rul"}:
             continue
-        rows += run_group(g, {"model": model, "dataset": ds, "fold": fold, "seed": int(seed)})
+        meta = {"model": model, "dataset": ds, "fold": fold, "seed": int(seed)}
+        rows += run_group(g, meta, args.variant)
     df = pd.DataFrame(rows)
-    df.to_csv(OUT.with_suffix(".csv"), index=False)
-    md = summarize(df) + verdict(df)
-    OUT.with_suffix(".md").write_text(md)
+    df.to_csv(out.with_suffix(".csv"), index=False)
+    md = summarize(df) + "".join(verdict(df, m) for m in sorted(df.model.unique()))
+    out.with_suffix(".md").write_text(md)
     print(md)
 
 
