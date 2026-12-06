@@ -394,3 +394,36 @@ def test_future_rest_seq_values() -> None:
     assert s.x_tab[last, s.feature_names.index("rest_seq_006")] == 0.0  # beyond the record
     with pytest.raises(ValueError, match="forecast only"):
         TaskSpec(task="soh", future_rest_seq=3)
+
+
+# ADR-0025: cell-relative field feature sets keep both field leakage rules ----------------
+@pytest.mark.parametrize("fs", ["field_rel", "field_curve_rel"])
+@pytest.mark.parametrize("task", ["soh", "forecast", "rul"])
+def test_field_rel_inputs_never_read_capacity_derived_columns(fs: str, task: str) -> None:
+    from battery_rul.tasks.samples import FIELD_FORBIDDEN
+
+    clean = _field_inputs(_field_cycles(), task, fs)
+    bad = _field_cycles()
+    for c in FIELD_FORBIDDEN:
+        if c in bad:
+            bad[c] = bad[c] * -3.0 + 7.0
+    pert = _field_inputs(bad, task, fs)
+    assert not set(clean.channel_names) & set(FIELD_FORBIDDEN)
+    np.testing.assert_array_equal(clean.x_hist, pert.x_hist)
+    np.testing.assert_array_equal(clean.x_tab, pert.x_tab)
+
+
+@pytest.mark.parametrize("fs", ["field_rel", "field_curve_rel"])
+@pytest.mark.parametrize("task", ["soh", "forecast", "rul"])
+@pytest.mark.parametrize("k", [5, 10, 25, 39])
+def test_field_rel_rule2_no_future_inputs(fs: str, task: str, k: int) -> None:
+    clean = _field_inputs(_field_cycles(), task, fs)
+    bad = _field_cycles()
+    future = (bad["cell_id"] == "C3") & (bad["cycle_idx"] > k)
+    num = bad.select_dtypes("number").columns.drop("cycle_idx")
+    bad.loc[future, num] = bad.loc[future, num] * -7.0 + 3.0
+    pert = _field_inputs(bad, task, fs)
+    sel_c = (clean.meta["origin_cycle"] <= k).to_numpy()
+    sel_p = (pert.meta["origin_cycle"] <= k).to_numpy()
+    np.testing.assert_array_equal(clean.x_hist[sel_c], pert.x_hist[sel_p])
+    np.testing.assert_array_equal(clean.x_tab[sel_c], pert.x_tab[sel_p])

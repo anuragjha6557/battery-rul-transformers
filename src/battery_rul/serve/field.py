@@ -31,7 +31,7 @@ import pandas as pd
 from battery_rul.data.cleaning import clean_inputs
 from battery_rul.models.base import Prediction, SampleSet
 from battery_rul.splits.scaling import FoldScaler
-from battery_rul.tasks.samples import TaskSpec, apply_prepared, build_samples
+from battery_rul.tasks.samples import TaskSpec, apply_prepared, build_samples, is_relative
 
 PROTOCOLS: Final = ("nasa", "calce", "toyota")
 TASKS: Final = ("soh", "forecast", "rul")
@@ -226,7 +226,8 @@ class FieldPredictor:
     def prepare(self, df: pd.DataFrame) -> tuple[Any, pd.DataFrame, dict[str, int]]:
         cyc = validate_field(df, self.inputs, self.protocol)
         cleaned, counts = clean_inputs(cyc)
-        return apply_prepared(cleaned, self.channels, self.scaler), cyc, counts
+        rel = is_relative(self.feature_set)  # ADR-0025 cell-relative feature sets
+        return apply_prepared(cleaned, self.channels, self.scaler, relative=rel), cyc, counts
 
     def _predict(self, task: str, prepared: Any) -> tuple[SampleSet, Prediction]:
         t = self.tasks[task]

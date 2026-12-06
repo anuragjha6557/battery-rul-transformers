@@ -23,7 +23,9 @@ from numpy.lib.stride_tricks import sliding_window_view
 from battery_rul.models.base import SampleSet, TaskName
 from battery_rul.splits.scaling import FoldScaler
 
-FeatureSet = Literal["sc", "mc", "mc_curve", "shared", "field", "field_curve"]
+FeatureSet = Literal[
+    "sc", "mc", "mc_curve", "shared", "field", "field_curve", "field_rel", "field_curve_rel"
+]
 OriginPolicy = Literal["all", "start_points"]
 
 #: Charge-phase / pre-charge per-cycle quantities. Allowed for the current cycle in Task A
@@ -93,7 +95,40 @@ FIELD_FORBIDDEN: Final = (
 
 
 def is_field(fs: str) -> bool:
-    return fs in ("field", "field_curve")
+    return fs in ("field", "field_curve", "field_rel", "field_curve_rel")
+
+
+#: ADR-0025: cell-relative field features. Each signal channel (except these) becomes its
+#: difference from the cell's own early baseline: the median of the cell's first
+#: ``min(j + 1, REL_BASELINE_N)`` values at row ``j`` (causal), constant afterwards.
+REL_EXCLUDE: Final = ("cycle_count", "skipped_cv", "log_rest_s")
+REL_BASELINE_N: Final = 10
+
+
+def is_relative(fs: str) -> bool:
+    return fs in ("field_rel", "field_curve_rel")
+
+
+def relativize(df: pd.DataFrame, channels: tuple[str, ...]) -> pd.DataFrame:
+    """Replace each signal channel by ``x - baseline`` per cell (ADR-0025); causal.
+
+    ``df`` must be sorted by cell and cycle (``_derive`` does that). The baseline at a cell's
+    row ``j`` is the median of the channel's first ``min(j + 1, REL_BASELINE_N)`` rows of that
+    cell (NaNs skipped), so a row never depends on later rows.
+    """
+    cols = [c for c in channels if c not in REL_EXCLUDE]
+    if not cols:
+        return df
+    out = df.copy()
+    g = out.groupby("cell_id", sort=False)
+    pos = g.cumcount()
+    for c in cols:
+        base = g[c].transform(lambda s: s.expanding().median())
+        frozen = base.where(pos == REL_BASELINE_N - 1)
+        frozen = frozen.groupby(out["cell_id"], sort=False).transform("max")  # one value per cell
+        base = base.where(pos < REL_BASELINE_N, frozen)
+        out[c] = out[c] - base
+    return out
 
 
 def merge_field_features(cycles: pd.DataFrame, feats: pd.DataFrame) -> pd.DataFrame:
@@ -201,7 +236,8 @@ def prepare_cycles(
         return PreparedCycles(cycles=df, channels=(), scaler=None)
     candidates = [*CHARGE_CHANNELS, *DISCHARGE_CHANNELS]
     if is_field(feature_set):
-        candidates = [*FIELD_SCALARS, *(FIELD_CURVE if feature_set == "field_curve" else ())]
+        curve = feature_set in ("field_curve", "field_curve_rel")
+        candidates = [*FIELD_SCALARS, *(FIELD_CURVE if curve else ())]
         candidates = [c for c in candidates if c in df.columns]
     if feature_set == "shared":
         candidates = list(SHARED_CHANNELS)
@@ -224,6 +260,8 @@ def prepare_cycles(
     train_rows = df["cell_id"].isin(train_cells)
     channels = tuple(c for c in candidates if df.loc[train_rows, c].notna().any())
     df[list(channels)] = df.groupby("cell_id", sort=False)[list(channels)].ffill()
+    if is_relative(feature_set):
+        df = relativize(df, channels)
     scaler = FoldScaler().fit(df, train_cells, list(channels))
     return _scaled(df, channels, scaler)
 
@@ -235,7 +273,7 @@ def _scaled(df: pd.DataFrame, channels: tuple[str, ...], scaler: FoldScaler) -> 
 
 
 def apply_prepared(
-    cycles: pd.DataFrame, channels: tuple[str, ...], scaler: FoldScaler
+    cycles: pd.DataFrame, channels: tuple[str, ...], scaler: FoldScaler, relative: bool = False
 ) -> PreparedCycles:
     """Serving: the steps of :func:`prepare_cycles` with a scaler fitted on training cells.
 
@@ -247,6 +285,8 @@ def apply_prepared(
         if c not in df.columns:
             df[c] = np.nan
     df[list(channels)] = df.groupby("cell_id", sort=False)[list(channels)].ffill()
+    if relative:  # ADR-0025 cell-relative feature sets
+        df = relativize(df, channels)
     return _scaled(df, channels, scaler)
 
 

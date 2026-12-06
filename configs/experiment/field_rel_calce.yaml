@@ -1,0 +1,56 @@
+# @package _global_
+# ADR-0025 retraining arm: the field_final_calce recipes (tuned params, lookbacks, cleaning,
+# folds) for iTransformer, LSTM, LightGBM with cell-relative field features; seeds 0-2.
+defaults:
+- /experiment_schema
+- _self_
+name: field_rel
+datasets:
+- calce
+tasks:
+- soh
+- forecast
+- rul
+feature_set: field_curve_rel
+clean: true
+models:
+- tuned: itransformer__soh
+  params:
+    lookback: 32
+    channels: all
+- tuned: itransformer__forecast
+  params:
+    lookback: 32
+    channels: all
+- tuned: itransformer__rul
+  params:
+    lookback: 32
+    channels: all
+- tuned: lstm__soh
+  params:
+    lookback: 32
+- tuned: lstm__forecast
+  params:
+    lookback: 128
+- tuned: lstm__rul
+  params:
+    lookback: 128
+- tuned: lgbm__soh
+  params:
+    lookback: 64
+- tuned: lgbm__forecast
+  params:
+    lookback: 64
+- tuned: lgbm__rul
+  params:
+    lookback: 64
+seeds:
+- 0
+- 1
+- 2
+lookback: 64
+eval_origins:
+- start_points
+- all
+train_stride:
+  toyota: 4
