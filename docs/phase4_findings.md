@@ -1,0 +1,42 @@
+# Phase 4 findings vs the deployed field model
+
+Branch `phase-4-coherence`. Compared with the deployed field iTransformer (ADR-0022) on the same held-out cells. No new model was deployed. Details, tables and the pre-registered rule: [ADR-0024](decisions/0024-field-coherence.md).
+
+## What the post-processing improves (coherent vs deployed)
+iTransformer, mean over test cells and 5 seeds. Lower is better.
+
+| | NASA | CALCE | Toyota test1 | Toyota test2 |
+|---|---|---|---|---|
+| SOH now, RMSE % SOH | 4.59 → **3.91** | 3.28 → **2.96** | 1.06 → **1.00** | 1.55 → 1.55 |
+| Gap: estimate vs 1-cycle forecast (% SOH) | 2.83 → **0.31** | 1.75 → **0.15** | 0.67 → **0.05** | 0.93 → **0.04** |
+| SOH jitter (% SOH per cycle) | 1.92 → **0.64** | 1.04 → **0.37** | 0.35 → **0.08** | 0.25 → **0.06** |
+| RUL jitter (cycles per cycle) | 3.8 → **1.7** | 8.5 → **1.2** | 14.8 → **1.6** | 14.9 → **2.5** |
+| Forecast h50 RMSE | 5.82 → 6.53 ✗ | 3.96 → **3.35** | 1.26 → 1.32 | 1.90 → **1.83** |
+| RUL MAE (cycles) | 15.1 → 19.5 ✗ | 50.6 → 49.2 | 55.8 → 60.2 ✗ | 145.9 → 148.5 ✗ |
+
+- **Benefit:** smoothing the SOH estimate (causal EMA, strength chosen on validation cells) lowers SOH error everywhere, and makes outputs 3–9× steadier with no loss of interval coverage.
+- **Benefit:** anchoring the forecast at the estimate removes the jump the dashboard showed.
+- **Weakness:** RUL read from the anchored forecast's 80 % crossing is worse than the RUL head. The NASA forecast also gets worse, because anchoring carries the estimate's error into it.
+- **Verdict under the rule fixed before running: not adopted.** A variant that only smooths the RUL head's predicted end-of-life cycle slightly improves RUL everywhere (e.g. NASA 15.1 → 15.0, Toyota test1 55.8 → 55.3). It still needs its own pre-registered test.
+
+## What the diagnostics revealed about the deployed model
+**Weaknesses (new evidence):**
+- **Incoherent by construction.** SOH now, forecast and RUL are three separate models. Their disagreement (0.67 % SOH on Toyota test1) is about 13× the real one-cycle change (0.05 %).
+- **Noisiest model.** Its RUL moves about 15 cycles per cycle beyond the true change on Toyota, against about 2 for LSTM; its SOH estimate jitters about 9× more than LSTM's.
+- **Data-hungry.** Toyota test1 SOH error is 2.25 / 1.63 / 1.10 % with 10 / 20 / 41 training cells. With 10–20 cells LightGBM (1.3 %) is clearly better.
+- **Most error is slow and systematic,** not jitter: fast movement explains about 20 % of its SOH error (3 % on test2). Smoothing alone cannot close the gap.
+- **The 3–5 % error on NASA and CALCE is a cell-to-cell problem.** The input signals are clean and track health almost perfectly within each cell (ρ ≈ 0.97–0.99), but 3 training cells cannot learn how that relationship differs between cells.
+
+**Strengths (confirmed):**
+- **Most robust to the batch shift.** It is the only model whose Toyota test2 error keeps falling with more training cells (2.09 → 1.59 % SOH); LightGBM gets worse (1.75 → 2.52 %).
+- **It relies on the right physics.** The best Toyota signal is the relaxation voltage after rest: clean, consistent across cells (ρ = −1.00), and moved least by the shift. LightGBM's SHAP puts 39–45 % of its attribution there.
+- **Calibration holds in-distribution** and is unchanged by smoothing.
+
+## Corrections to earlier statements
+- The real one-cycle SOH change on Toyota test1 is about 0.05 %, not 0.25 % (the first estimate included invalid targets). The review page still shows the old figure.
+- A first version of the Stage B script dropped the last ~200 cycles of every Toyota cell. The fixed version reproduces the published benchmark numbers exactly.
+
+## What this implies
+1. **The limits are data and cross-cell variation, not architecture or noise.** More cells, more batches, and features relative to each cell's own baseline should matter more than a new model.
+2. **Make the outputs coherent cheaply:** SOH smoothing plus the anchored forecast, with a smoothed RUL head instead of RUL-from-forecast. Pre-register this before testing.
+3. **For the batch shift,** prefer shift-robust signals (relaxation voltage after rest) and calibration that is aware of the batch.
