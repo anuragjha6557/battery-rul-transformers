@@ -1,0 +1,29 @@
+# @package _global_
+# ADR-0028: option 2 re-tuned. Per-task field iTransformers with field-tuned parameters
+# (scripts/tune_field.py). Toyota uses the tuned lookback; NASA/CALCE keep protocol lookbacks.
+defaults:
+- /experiment_schema
+- _self_
+name: field_rel_tuned
+datasets:
+- toyota
+tasks:
+- soh
+- forecast
+- rul
+feature_set: field_rel
+clean: true
+models:
+- tuned: field_itransformer__soh
+- tuned: field_itransformer__forecast
+- tuned: field_itransformer__rul
+seeds:
+- 0
+- 1
+- 2
+lookback: 64
+eval_origins:
+- start_points
+- all
+train_stride:
+  toyota: 4

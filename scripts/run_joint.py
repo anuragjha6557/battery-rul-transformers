@@ -16,10 +16,12 @@ import argparse
 import logging
 import time
 from dataclasses import replace
+from pathlib import Path
 
 import mlflow
 import numpy as np
 import pandas as pd
+import yaml
 
 from battery_rul.models.base import Prediction, SampleSet
 from battery_rul.models.joint_itransformer import joint_samples, split_prediction
@@ -52,7 +54,25 @@ def exp_name(lam: float) -> str:
     return f"field_joint_l{lam:g}"
 
 
-def joint_model_cfg(cfg, lam: float, lb: int) -> ModelConfig:  # type: ignore[no-untyped-def]
+TUNED = Path("configs/tuned/field_joint_itransformer__joint.yaml")  # ADR-0028
+
+
+def tuned_joint() -> dict:
+    return yaml.safe_load(TUNED.read_text())
+
+
+def joint_lookback(ds: str, tuned: bool) -> int:
+    """ADR-0028: Toyota uses the tuned lookback; NASA/CALCE keep protocol lookbacks."""
+    if tuned and ds == "toyota":
+        return int(tuned_joint()["params"]["lookback"])
+    return LOOKBACK[ds]
+
+
+def joint_model_cfg(cfg, lam: float, lb: int, tuned: bool = False) -> ModelConfig:  # type: ignore[no-untyped-def]
+    if tuned:  # ADR-0028: field-tuned joint parameters, lambda included
+        t = tuned_joint()
+        params = {**t["params"], "lookback": lb}
+        return ModelConfig(name="joint_itransformer", params=params, tuned_from=t["tuned_from"])
     fc = next(m for m in cfg.models if m.name == "itransformer" and m.tuned_task == "forecast")
     params = {**fc.params, "lookback": lb, "consistency": float(lam)}
     return ModelConfig(name="joint_itransformer", params=params, tuned_from=fc.tuned_from)
@@ -71,9 +91,11 @@ def to_task(j: SampleSet, pj: dict[str, Prediction], task: str, ss: SampleSet) -
     return Prediction(point=p.point[idx], quantiles=q, quantile_levels=p.quantile_levels)
 
 
-def run_unit(cfg, ctx, plan, ds: str, lam: float, seed: int, processed: str) -> dict:  # type: ignore[no-untyped-def]
-    lb = LOOKBACK[ds]
-    m = joint_model_cfg(cfg, lam, lb)
+def run_unit(
+    cfg, ctx, plan, ds: str, lam: float, seed: int, processed: str, tuned: bool = False
+) -> dict:  # type: ignore[no-untyped-def]
+    lb = joint_lookback(ds, tuned)
+    m = joint_model_cfg(cfg, lam, lb, tuned)
     fds = {t: fold_data(ctx, plan, cfg, ds, t, lb, processed) for t in TASKS}
     train = joint_samples(fds["soh"].train, fds["forecast"].train, fds["rul"].train)
     jkey = config_hash({**unit_config(cfg, ds, "joint", m, plan.name, seed, lb)})
@@ -141,6 +163,7 @@ def main() -> None:
     ap.add_argument("--protocol", required=True, choices=list(LOOKBACK))
     ap.add_argument("--lam", nargs="+", type=float, default=[0.0, 0.1, 1.0])
     ap.add_argument("--seeds", nargs="+", type=int, default=[0])
+    ap.add_argument("--tuned", action="store_true", help="ADR-0028 field-tuned parameters")
     args = ap.parse_args()
     ds = args.protocol
     cfg = load_experiment(f"field_rel_{ds}")
@@ -149,21 +172,23 @@ def main() -> None:
     processed = str(PROCESSED_DIR)
     ctx = dataset_ctx(ds, processed, cfg.theta)
     mlflow.set_tracking_uri(cfg.tracking_uri)
-    for lam in args.lam:
-        exp_id = get_experiment_id(exp_name(lam), cfg.tracking_uri)
+    lams = [float(tuned_joint()["params"]["consistency"])] if args.tuned else args.lam
+    lb = joint_lookback(ds, args.tuned)
+    for lam in lams:
+        name = "field_joint_tuned" if args.tuned else exp_name(lam)
+        exp_id = get_experiment_id(name, cfg.tracking_uri)
         done = finished_unit_keys(exp_id)
         for seed in args.seeds:
             for plan in plan_folds(ds, ctx.cells):
-                m = joint_model_cfg(cfg, lam, LOOKBACK[ds])
+                m = joint_model_cfg(cfg, lam, lb, args.tuned)
                 keys = [
-                    config_hash(
-                        {**unit_config(cfg, ds, t, m, plan.name, seed, LOOKBACK[ds]), "joint": True}
-                    )
+                    config_hash({**unit_config(cfg, ds, t, m, plan.name, seed, lb), "joint": True})
                     for t in TASKS
                 ]
                 if all(k in done for k in keys):
                     continue
-                for tunit, res in run_unit(cfg, ctx, plan, ds, lam, seed, processed).values():
+                res_all = run_unit(cfg, ctx, plan, ds, lam, seed, processed, args.tuned)
+                for tunit, res in res_all.values():
                     _log_unit(tunit, res, cfg, ctx.cells, exp_id)
 
 
