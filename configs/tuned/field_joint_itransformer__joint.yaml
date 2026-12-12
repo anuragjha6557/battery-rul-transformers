@@ -1,0 +1,27 @@
+name: joint_itransformer
+task: joint
+params:
+  d_model: 64
+  n_heads: 4
+  n_layers: 1
+  dropout: 0.13436805785277153
+  channels: all
+  use_tab: true
+  lookback: 64
+  lr: 0.002545309617934375
+  weight_decay: 7.817966155968558e-07
+  consistency: 0.0
+tuned_from: optuna:field_joint_itransformer__joint#11
+best_value: 1.3111935388245954
+n_trials: 50
+n_complete: 7
+n_pruned: 43
+wall_seconds: 1221
+refs:
+  soh: 1.2276141887999024
+  forecast: 1.0368899867791093
+  rul: 92.01334755046695
+task_metrics:
+  soh: 1.5083230207123985
+  forecast: 1.7423765230352004
+  rul: 94.27056888083153

@@ -1,0 +1,18 @@
+name: itransformer
+task: soh
+params:
+  d_model: 128
+  n_heads: 2
+  n_layers: 1
+  dropout: 0.14666197338483383
+  channels: all
+  use_tab: true
+  lookback: 32
+  lr: 0.0015970995974948037
+  weight_decay: 1.569074299996681e-06
+tuned_from: optuna:field_itransformer__soh#11
+best_value: 1.2276141887999024
+n_trials: 50
+n_complete: 7
+n_pruned: 43
+wall_seconds: 907

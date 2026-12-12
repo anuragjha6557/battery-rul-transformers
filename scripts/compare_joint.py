@@ -32,22 +32,34 @@ def load(path: Path, model: str, suffix: str) -> pd.DataFrame:
 
 
 def main() -> None:
-    j = load(T / "field_joint.csv", "joint_itransformer", "raw")
-    o = load(T / "field_coherence_v2_rel.csv", "itransformer", "coh")
+    import argparse
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--joint", default="field_joint")  # ADR-0028: field_joint_tuned
+    ap.add_argument("--option2", default="field_coherence_v2_rel")  # ADR-0028: ..._rel_tuned
+    ap.add_argument("--out", default="joint_vs_option2")
+    ap.add_argument(
+        "--title", default="ADR-0027: joint model (raw) vs option 2 (iTransformer-rel + V2)"
+    )
+    args = ap.parse_args()
+    j = load(T / f"{args.joint}.csv", "joint_itransformer", "raw")
+    o = load(T / f"{args.option2}.csv", "itransformer", "coh")
+    o_old = load(T / "field_coherence_v2_rel.csv", "itransformer", "coh")
     live = load(T / "field_coherence_v2_abs.csv", "itransformer", "raw")
     p = j.merge(o, on=KEYS, suffixes=("_j", "_o"))
-    out = ["# ADR-0027: joint model (raw) vs option 2 (iTransformer-rel + V2)\n"]
+    out = [f"# {args.title}\n", "Columns: live / option 2 (lab-tuned) / option 2 / joint.\n"]
     summ = []
     for (ds, sp), g in p.groupby(["dataset", "split"]):
         lv = live[(live.dataset == ds) & (live.split == sp)]
+        ol = o_old[(o_old.dataset == ds) & (o_old.split == sp)]
         summ.append(
             {
                 "dataset": ds,
                 "split": sp,
                 "n": len(g),
                 **{
-                    f"{m} live/opt2/joint": f"{lv[m].mean():.3f} / {g[m + '_o'].mean():.3f} / "
-                    f"{g[m + '_j'].mean():.3f}"
+                    m: f"{lv[m].mean():.3f} / {ol[m].mean():.3f} / {g[m + '_o'].mean():.3f}"
+                    f" / {g[m + '_j'].mean():.3f}"
                     for m in METRICS
                 },
             }
@@ -93,7 +105,7 @@ def main() -> None:
         f"\n**Verdict: {'ADOPT' if ok_all else 'NOT ADOPTED'}** (all conditions must pass).\n"
     )
     md = "\n".join(out)
-    (T / "joint_vs_option2.md").write_text(md)
+    (T / f"{args.out}.md").write_text(md)
     print(md)
 
 

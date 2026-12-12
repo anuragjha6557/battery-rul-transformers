@@ -1,0 +1,18 @@
+name: itransformer
+task: rul
+params:
+  d_model: 32
+  n_heads: 2
+  n_layers: 3
+  dropout: 0.14508301486562847
+  channels: all
+  use_tab: true
+  lookback: 32
+  lr: 0.0036016518418875774
+  weight_decay: 1.1398669928745242e-05
+tuned_from: optuna:field_itransformer__rul#39
+best_value: 92.01334755046695
+n_trials: 50
+n_complete: 6
+n_pruned: 44
+wall_seconds: 623

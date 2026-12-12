@@ -1,0 +1,18 @@
+name: itransformer
+task: forecast
+params:
+  d_model: 32
+  n_heads: 4
+  n_layers: 1
+  dropout: 0.19419395357963753
+  channels: all
+  use_tab: true
+  lookback: 128
+  lr: 0.0006887360859418499
+  weight_decay: 1.385154374946942e-05
+tuned_from: optuna:field_itransformer__forecast#35
+best_value: 1.0368899867791093
+n_trials: 50
+n_complete: 9
+n_pruned: 41
+wall_seconds: 1684
