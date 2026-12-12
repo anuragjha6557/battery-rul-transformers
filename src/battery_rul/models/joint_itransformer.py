@@ -151,7 +151,9 @@ class JointITransformer(ITransformer):
             masked_pinball(pred[:, h + 1 :], y[:, h + 1 :], m[:, h + 1 :], q),
         ]
         loss = (parts[0] + parts[1] + parts[2]) / 3.0
-        if self.consistency > 0:
+        # ADR-0028: the penalty is a training regulariser; validation (early stopping, pruning)
+        # scores the pinball loss only, so trials with different lambda are comparable
+        if self.consistency > 0 and self.module is not None and self.module.training:
             loss = loss + self.consistency * self._penalty(pred)
         return loss
 
