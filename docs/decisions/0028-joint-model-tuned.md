@@ -68,6 +68,6 @@ Before any test cell, the tuned joint model is on average 31 % worse than the tu
 - **Side finding, not part of the adoption rule:** tuning on the field inputs improves option 2 itself.
   - Better than lab-tuned option 2 on 10 of 12 accuracy cells, e.g. Toyota test1 SOH 1.05 → 0.87, forecast 1.30 → 1.08, RUL 60.0 → 50.7; test2 SOH 1.69 → 1.30.
   - Gap and jitter are equal or better.
-  - Exceptions: NASA RUL is worse (18.0 → 20.1); CALCE RUL coverage drops (0.71 → 0.65).
+  - Exceptions: NASA RUL is worse (18.0 → 20.1) and CALCE SOH now slightly worse (2.85 → 2.91); CALCE RUL coverage drops (0.71 → 0.65).
 
   Whether to update the Phase 4 preview with the re-tuned option 2 is an owner decision. Nothing deployed has changed.

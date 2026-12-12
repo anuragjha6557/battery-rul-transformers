@@ -66,4 +66,4 @@ Lesson: consistency between outputs is cheap; steadiness over time needs tempora
 ### With equal tuning (ADR-0028)
 Both the joint model and the per-task models were re-tuned on the field inputs, with the same 50-trial budget and protocol. The joint model still fails: 19 of 27 conditions; inner-CV score 1.31 (31 % worse than the tuned per-task models); tuned λ = 0.
 
-Field tuning makes the per-task option 2 clearly better: Toyota test1 SOH 1.05 → 0.87, forecast 1.30 → 1.08, RUL 60 → 51; test2 SOH 1.69 → 1.30. NASA RUL is the exception (18.0 → 20.1). This is a candidate update for the preview (owner decision).
+Field tuning makes the per-task option 2 clearly better: Toyota test1 SOH 1.05 → 0.87, forecast 1.30 → 1.08, RUL 60 → 51; test2 SOH 1.69 → 1.30. Exceptions: NASA RUL (18.0 → 20.1) and CALCE SOH now (2.85 → 2.91). This is a candidate update for the preview (owner decision).
