@@ -47,6 +47,8 @@ _PATHS: dict[str, tuple[str, OmpFamily | None]] = {
     "patchtst": ("battery_rul.models.patchtst:PatchTST", "torch"),
     "itransformer": ("battery_rul.models.itransformer:ITransformer", "torch"),  # channels=all
     "itransformer_sc": ("battery_rul.models.itransformer:ITransformer", "torch"),  # channels=soh
+    # ADR-0027: one network for the three field tasks (scripts/run_joint.py)
+    "joint_itransformer": ("battery_rul.models.joint_itransformer:JointITransformer", "torch"),
     # ADR-0010 wrapper; family is the base model's, resolved from params in omp_family().
     "recursive": ("battery_rul.models.recursive:RecursiveWrapper", None),
 }
