@@ -54,3 +54,11 @@ git checkout phase-4-coherence
 uv run uvicorn battery_rul.serve.phase4_app:app --port 8766   # models from artifacts/web/field
 # open http://localhost:8766/
 ```
+
+## Follow-up: one joint model (ADR-0027, branch `phase-5-joint`)
+One iTransformer for all three tasks, with the forecast anchored to its own SOH estimate. It is **not adopted**: 18 of 25 pre-registered conditions fail against option 2. Its raw outputs are less consistent (gap 0.46–3.5 vs 0.04–0.33) and less stable (RUL jitter up to 30 vs ≤ 3.1), and less accurate on most splits. Gains:
+- Toyota test2 SOH now (1.39 vs 1.69);
+- coverage closer to 90 % on the shifted batch;
+- about a quarter of the compute.
+
+Lesson: consistency between outputs is cheap; steadiness over time needs temporal smoothing.

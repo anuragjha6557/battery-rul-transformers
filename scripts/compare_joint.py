@@ -52,7 +52,7 @@ def main() -> None:
                 },
             }
         )
-    out.append(pd.DataFrame(summ).T.to_markdown(header=False))
+    out.append(pd.DataFrame(summ).set_index(["dataset", "split"]).T.to_markdown())
     out += ["\n## Adoption rule\n", "| condition | split | result | pass |", "|---|---|---|---|"]
     ok_all = True
     for (ds, sp), g in p.groupby(["dataset", "split"]):

@@ -1,6 +1,6 @@
 # ADR-0027: One joint field model for SOH now, forecast and RUL
 
-- **Status:** Proposed, pre-registered (2026-12-11). Committed before any joint-model code is run or result computed; the Outcome section is added afterwards.
+- **Status:** Rejected (2026-12-11): NOT ADOPTED under the pre-registered rule. The pre-registration was committed (9140e44) before any joint-model code ran; the Evidence section was added afterwards.
 - **Branch:** `phase-5-joint` (from `phase-4-coherence`). `main`, the live API/Space and the Phase 4 Space are unchanged.
 
 ## Context
@@ -30,4 +30,31 @@ The field outputs come from three independently trained networks per protocol. T
 If all pass, the joint model replaces option 2 as the preview's model: one network, no post-processing. Otherwise it is reported, and option 2 stays. Deployment beyond the preview is a separate owner decision.
 
 ## Evidence
-To be added after the runs (Outcome).
+- **λ choice** (seed 0, inner validation only; `reports/tables/joint_lambda.md`): **λ = 0.1** on all three protocols, best on all three metrics everywhere. λ = 1 over-constrains the model and is worst on every metric.
+- **Test cells**, seeds 0–2, joint raw vs option 2 (`reports/tables/joint_vs_option2.md`, per cell in `field_joint.csv`; MLflow experiments `field_joint_l0`, `field_joint_l0.1`, `field_joint_l1`).
+
+  Each cell shows live / option 2 / joint:
+
+  | | CALCE | NASA | Toyota test1 | Toyota test2 |
+  |---|---|---|---|---|
+  | SOH now RMSE (% SOH) | 3.24 / 2.85 / 3.76 | 4.73 / 3.42 / 6.72 | 1.02 / 1.05 / 1.51 | 1.54 / 1.69 / **1.39** |
+  | Forecast h50 RMSE | 3.99 / 3.22 / 4.92 | 5.98 / 6.05 / 8.99 | 1.26 / 1.30 / 1.79 | 1.89 / 1.36 / 1.78 |
+  | RUL MAE (cycles) | 47.6 / 48.5 / 50.5 | 15.2 / 18.0 / 20.0 | 55.9 / 60.0 / 62.3 | 148.1 / 115.7 / 123.1 |
+  | Estimate → forecast gap | 1.75 / 0.14 / 1.72 | 3.06 / 0.33 / 3.54 | 0.65 / 0.05 / 0.48 | 0.91 / 0.04 / 0.46 |
+  | RUL jitter | 8.1 / 1.0 / 12.5 | 3.9 / 1.1 / 3.8 | 14.3 / 2.3 / 30.0 | 14.7 / 3.1 / 30.1 |
+
+- **Verdict: NOT ADOPTED.** 18 of 25 conditions fail. The joint model fails on coherence and stability on every split, and on most accuracy conditions.
+- **Positives:**
+  - Toyota test2 SOH now is better (paired CI [−0.35, −0.24]).
+  - 90 % coverage is closer to nominal on the shifted splits (Toyota test2 SOH now 0.95 vs 0.80).
+  - Training costs about a quarter of the three separate networks (e.g. Toyota 160 s vs 830 s per unit).
+
+## Why it failed
+- **The forecast is anchored to the estimate by construction, but the gap is |Δ₁|, the model's own predicted one-cycle change.** Learned from noisy labels (NASA/CALCE capacity regeneration, Toyota measurement noise), Δ₁ is several points on small datasets. The construction removes the disagreement *between networks*, not the noise *within* one.
+- **The shared encoder trades the three tasks against each other.** One early-stopping point, one capacity budget and the forecast-tuned hyperparameters are a worse fit for SOH now and RUL than the per-task tuned models.
+- **The consistency penalty acts on medians only and is weak at λ = 0.1.** A larger λ (1) made every metric worse.
+
+## Consequences
+- Option 2 (iTransformer-rel + V2, ADR-0026) stays the Phase 4 preview model. Nothing deployed changes.
+- **Interview point:** "consistent by construction" was tested and lost to post-hoc temporal smoothing. Coherence needs *temporal* regularisation (smoothing across origins); a shared head linking outputs at the same origin is not enough.
+- **Not tried** (would need a new pre-registration): a temporal-smoothness loss across consecutive origins, task-specific tuning of the joint model, and loss weights per task.
